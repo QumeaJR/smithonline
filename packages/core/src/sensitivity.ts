@@ -60,10 +60,11 @@ import {
   csinh,
   csub,
   ONE,
+  isInfiniteReactance,
   ZERO,
   type Complex,
 } from './complex.js';
-import { cascade, IDENTITY, shuntAbcd, type Abcd } from './abcd.js';
+import { cascade, throughAbcd, IDENTITY, shuntAbcd, type Abcd } from './abcd.js';
 import { vswr as vswrOf } from './conversions.js';
 import {
   branchImpedance,
@@ -105,7 +106,7 @@ const positive = (v: number | undefined): v is number =>
  * an R, L or C (and its Q when a finite Q is set), each part of an RLC block
  * that is present, a transformer's ratio, and a line's or stub's length and
  * characteristic impedance, a microstrip's length and track width. A value
- * of zero (which the element evaluates as "almost zero") has none.
+ * of zero has no relative sensitivity.
  */
 export function elementParameters(el: Element): SensitivityParameter[] {
   switch (el.kind) {
@@ -422,6 +423,7 @@ export interface SensitivityOptions {
 
 function gammaOf(z: Complex, z0: number, target: Complex | undefined): Complex {
   const t = target ?? complex(z0, 0);
+  if (isInfiniteReactance(z)) return ONE;
   return cdiv(csub(z, t), cadd(z, conj(t)));
 }
 
@@ -450,7 +452,7 @@ export function sensitivityAt(
   }
   const m = prefix[n] as Abcd;
   const den = cadd(cmul(m.c, load), m.d);
-  const zin = cdiv(cadd(cmul(m.a, load), m.b), den);
+  const zin = throughAbcd(m, load);
   const t = options.target ?? complex(z0, 0);
   const gamma = gammaOf(zin, z0, options.target);
   const mag = cabs(gamma);
@@ -467,11 +469,12 @@ export function sensitivityAt(
     if (!el) throw new RangeError(`no element ${ref.index}`);
     const dE = elementAbcdDerivative(el, ref.parameter, f);
     const dM = cascade(suffix[ref.index] as Abcd, cascade(dE, prefix[ref.index] as Abcd));
-    const dz = cdiv(
-      csub(cadd(cmul(dM.a, load), dM.b), cmul(zin, cadd(cmul(dM.c, load), dM.d))),
-      den,
-    );
-    const dg = cmul(dGammaDz, dz);
+    // A series open cannot be changed by any finite series impedance
+    // or by a change on the isolated load side.
+    const dz = isInfiniteReactance(zin)
+      ? ZERO
+      : cdiv(csub(cadd(cmul(dM.a, load), dM.b), cmul(zin, cadd(cmul(dM.c, load), dM.d))), den);
+    const dg = isInfiniteReactance(zin) ? ZERO : cmul(dGammaDz, dz);
     const dm = mag > PERFECT_MATCH ? (gamma.re * dg.re + gamma.im * dg.im) / mag : 0;
     dZin.push(dz);
     dGamma.push(dg);
@@ -779,7 +782,7 @@ export function zinWith(
     const e = i === ref.index ? withParameter(el, ref.parameter, value) : el;
     m = cascade(elementAbcd(e, f), m);
   });
-  return cdiv(cadd(cmul(m.a, load), m.b), cadd(cmul(m.c, load), m.d));
+  return throughAbcd(m, load);
 }
 
 /** The reflection coefficient of an impedance towards the target (Z0 by default). */

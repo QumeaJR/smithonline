@@ -69,3 +69,24 @@ describe('qa app bandwidth: ladderBandwidth', () => {
     expect(bw?.highOpen).toBe(false);
   });
 });
+
+it('finds the first crossing of a shunt series resonator between coarse samples', () => {
+  const l = 4.7e-6;
+  const c = 1 / ((2 * Math.PI * 101.75e6) ** 2 * l);
+  const r = 25;
+  const z0 = 50;
+  // Matched load in parallel with r+jX gives Γ = -Z0 / (2(r+jX) + Z0).
+  // At VSWR 2, |Γ| = 1/3. Take the lower root of |ωL - 1/ωC| = x.
+  const x = Math.sqrt((3 * z0) ** 2 - (2 * r + z0) ** 2) / 2;
+  const expected = (Math.sqrt(x * x + (4 * l) / c) - x) / (4 * Math.PI * l);
+  const band = ladderBandwidth(
+    {
+      ...ladderL,
+      elements: [{ kind: 'RLC', orientation: 'shunt', connection: 'series', l, c, r }],
+    },
+    2,
+  );
+  expect(band?.highOpen).toBe(false);
+  expect(band?.high).toBeCloseTo(expected, 0);
+  expect(band?.lowOpen).toBe(true);
+});

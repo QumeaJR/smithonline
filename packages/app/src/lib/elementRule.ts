@@ -60,6 +60,8 @@ export function elementProblem(value: unknown): string | null {
   if (typeof e.kind !== 'string' || !ELEMENT_KINDS.has(e.kind)) return 'is of no known kind';
   const orientation = e.orientation === 'series' || e.orientation === 'shunt';
   const bad = 'has a value out of range';
+  if (e.fixedForOptimization !== undefined && typeof e.fixedForOptimization !== 'boolean')
+    return bad;
   switch (e.kind) {
     case 'R':
       if (!finite(e.value) || e.value < 0) return 'must have a resistance of 0 or more';

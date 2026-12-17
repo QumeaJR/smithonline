@@ -56,6 +56,20 @@ describe('adv2: round 1 fixes confirmed', () => {
     expect(() => readXmlsc(bad)).toThrow(/Non-finite/);
   });
 
+  it('preserves requested gains without inventing a gain ceiling on the unstable branch', () => {
+    const s = { s11: complex(0), s22: complex(0), s21: complex(4), s12: complex(0.5) };
+    const gainCircles = [{ gainType: 1, plane: 1, gainDb: 10 }] as const;
+    const d = readXmlsc(
+      writeXmlsc(buildXmlsc(base, { twoPort: { s, noise: null }, gainCircles, guid })),
+    );
+    expect(d.gainCircles[0]?.s).toEqual(s);
+    expect(d.gainCircles[0]?.gmaxDb).toBeNaN();
+    expect(d.gainCircles[0]?.gainDb).toBe(10);
+    const line = { s11: complex(0.75), s12: complex(0.375), s21: complex(2), s22: complex(0) };
+    const b = buildXmlsc(base, { twoPort: { s: line, noise: null }, stabilityCircles: true, guid });
+    expect(b.stabilityCircles.map((c) => c.plane)).toEqual([2]);
+  });
+
   it('unilateral device: no stability circles, finite Gmax', () => {
     const d = readXmlsc(
       writeXmlsc(

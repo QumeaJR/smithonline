@@ -54,6 +54,7 @@ describe('stability', () => {
     // Stable = 1 (inside) for the input plane, 2 (outside) for the output plane.
     const src = sourceStabilityCircle(ex13);
     const load = loadStabilityCircle(ex13);
+    if (src.kind !== 'circle' || load.kind !== 'circle') throw new Error('Expected two circles');
     expect(src.stableInside).toBe(true);
     expect(load.stableInside).toBe(false);
     // An unconditionally stable device has the whole chart on the stable side:
@@ -165,5 +166,51 @@ describe('K and mu of a lossless network', () => {
     expect(snapToUnity(1 + 5e-10)).toBe(1);
     expect(snapToUnity(1 - 2e-9)).toBe(1 - 2e-9);
     expect(snapToUnity(0.5)).toBe(0.5);
+  });
+});
+
+describe('gain and stability at singular limits', () => {
+  const u = { s11: complex(0.2), s22: complex(0.3), s12: complex(0), s21: complex(2) };
+  it('withholds MAG and the match for K > 1 on the unstable branch', () => {
+    const s = { s11: complex(0), s22: complex(0), s12: complex(0.5), s21: complex(4) };
+    expect(stability(s)).toMatchObject({ k: 1.25, deltaMag: 2, unconditionallyStable: false });
+    expect(mag(s)).toBeNaN();
+    expect(gmaxDb(s)).toBeNaN();
+    expect(conjugateMatch(s)).toBeNull();
+  });
+
+  it('reaches the analytical unilateral limit continuously', () => {
+    const expected = 4 / ((1 - 0.2 ** 2) * (1 - 0.3 ** 2));
+    expect(mag(u)).toBeCloseTo(expected, 13);
+    expect(gmaxDb(u)).toBeCloseTo(6.607473659673, 11);
+    expect(conjugateMatch(u)?.gammaSource.re).toBeCloseTo(0.2, 14);
+    expect(conjugateMatch(u)?.gammaLoad.re).toBeCloseTo(0.3, 14);
+    expect(mag({ ...u, s12: complex(1e-10) })).toBeCloseTo(4.57875457888037, 12);
+    expect(conjugateMatch({ ...u, s11: complex(1e-10) })?.gammaSource.re).toBeCloseTo(1e-10, 20);
+    expect(sourceStabilityCircle(u)).toEqual({ kind: 'constant', stable: true });
+    for (const [circle, near, far] of [
+      [operatingGainCircle(u, 2), 0.3, 0.2],
+      [availableGainCircle(u, 2), 0.2, 0.3],
+    ] as const) {
+      // With S12=0 a point on this circle gives gain
+      // |S21|²(1 - |Γ|²) / ((1 - |far|²) |1 - near Γ|²).
+      const g = circle.center.re + circle.radius;
+      expect((4 * (1 - g * g)) / ((1 - far ** 2) * (1 - near * g) ** 2)).toBeCloseTo(2, 12);
+    }
+  });
+  it('represents both planes as oriented half-planes when the quadratic term vanishes', () => {
+    const s = { ...u, s11: complex(0.75), s22: complex(0), s12: complex(0.375) };
+    const src = sourceStabilityCircle(s);
+    const load = loadStabilityCircle({ ...s, s11: s.s22, s22: s.s11 });
+    expect(src).toEqual(load);
+    if (src.kind !== 'line') throw new Error('Expected a straight boundary');
+    expect(src.offset).toBeCloseTo(2 / 3, 14);
+    for (const x of [-0.8, 0, 0.6, 0.8]) {
+      expect(src.normal.re * x < src.offset).toBe(Math.abs((0.75 * x) / (1 - 0.75 * x)) < 1);
+    }
+    const rotated = sourceStabilityCircle({ ...s, s11: complex(0, 0.75) });
+    if (rotated.kind !== 'line') throw new Error('Expected a straight boundary');
+    expect(rotated.normal.im).toBeCloseTo(-1, 14);
+    expect(rotated.offset).toBeCloseTo(2 / 3, 14);
   });
 });

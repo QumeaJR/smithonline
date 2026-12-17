@@ -14,7 +14,7 @@ import {
   useState,
   type RefObject,
 } from 'react';
-import type { ChartCircle } from '../lib/circles';
+import { stabilityPath, type ChartCircle } from '../lib/circles';
 import { datapointLabel, fmtComplex, fmtFrequency, fmtNum } from '../lib/format';
 import { capturePointer, useCoarsePointer } from '../lib/pointer';
 import { prefersReducedMotion } from '../lib/motion';
@@ -1187,6 +1187,25 @@ export function SmithChart({
             return [x, yy];
           };
           return deviceCircles.map((c, i) => {
+            if ('line' in c || (c.kind === 'stability' && c.circle.radius >= 50)) {
+              const path = stabilityPath(c);
+              if (!path) return null;
+              const [lx, ly] = apart(path.label.re, -path.label.im - 0.02 * k);
+              return (
+                <g key={i} className="stability">
+                  <path d={path.d} vectorEffect="non-scaling-stroke" fill="none" />
+                  <text
+                    x={lx}
+                    y={ly}
+                    textAnchor="middle"
+                    fontSize={fontSize * 0.85}
+                    strokeWidth={0.01 * k}
+                  >
+                    {c.label}
+                  </text>
+                </g>
+              );
+            }
             const { center, radius } = c.circle;
             if (!(radius < 50)) return null;
             // Label at the top of the circle; a stability circle that dwarfs the

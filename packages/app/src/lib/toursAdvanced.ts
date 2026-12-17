@@ -36,7 +36,7 @@ import {
 import { designVswrLimit } from './tolerance';
 import { designBuild } from './designBuild';
 import { userDatapoints } from './datapoints';
-import { identify, targetOf, type Design } from './design';
+import { identify, optimizationIndices, targetOf, type Design } from './design';
 import { fmtNum } from './format';
 import { designLoadModel } from './measuredLoad';
 import { minimumQ } from './match';
@@ -127,7 +127,11 @@ const OPTIMIZER = { restarts: 4, iterations: 200, seed: 1 } as const;
 
 function optimized(d: Design): Design {
   const ladder = designLadder(d, effectiveElements(d));
-  const r = optimizeBand(ladder, bandOf(d), { ...OPTIMIZER, target: targetOf(d) });
+  const r = optimizeBand(ladder, bandOf(d), {
+    ...OPTIMIZER,
+    indices: optimizationIndices(d.elements),
+    target: targetOf(d),
+  });
   return r.after < r.before ? withValues(d, r.elements) : d;
 }
 

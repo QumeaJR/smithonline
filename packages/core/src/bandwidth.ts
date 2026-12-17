@@ -33,11 +33,12 @@ export interface BandwidthOptions {
   /** Highest frequency searched, Hz. Default centre * 8. */
   readonly max?: number;
   /**
-   * Coarse steps from the centre to each end of the range. Default 200 (QuickSmith uses 40);
-   * a VSWR excursion narrower than one step, with a quality factor of several hundred, is
-   * still skipped.
+   * Fixed steps from the centre to each end. Omit for the default grid of
+   * 200 intervals with up to eight subdivisions each for fractional resolution.
    */
   readonly steps?: number;
+  /** Additional probe frequencies in Hz, e.g. known resonances. */
+  readonly checkpoints?: readonly number[];
   /** Bisection steps per edge. Default 30. */
   readonly bisections?: number;
 }
@@ -53,18 +54,44 @@ function edge(
   from: number,
   towards: number,
   limit: number,
-  steps: number,
+  fixedSteps: number | undefined,
   bisections: number,
+  checkpoints: readonly number[],
 ): Edge {
+  const steps = fixedSteps ?? 200;
   let inside = from;
   let outside = NaN;
-  for (let i = 1; i <= steps; i++) {
-    const f = from + (towards - from) * (i / steps);
-    if (!(vswrAt(f) <= limit)) {
-      outside = f;
-      break;
+  // Merge the extra probes with the uniform grid in travel order so we
+  // always bisect the first observed break on each side of the centre.
+  const direction = Math.sign(towards - from);
+  const extra = checkpoints
+    .filter((f) => (f - from) * direction > 0 && (towards - f) * direction > 0)
+    .sort((a, b) => direction * (a - b));
+  let next = 0;
+  walk: for (let i = 1; i <= steps;) {
+    const grid = i === steps ? towards : from + (towards - from) * (i / steps);
+    const probe = extra[next];
+    let f = grid;
+    if (probe !== undefined && (grid - probe) * direction > 0) {
+      f = probe;
+      next++;
+    } else i++;
+    if (f === inside) continue;
+    // The old upper grid jumped 3.5% of the centre frequency at a time.
+    // Aim for <= 0.5% locally while bounding work on very wide searches.
+    const start = inside;
+    const intervals =
+      fixedSteps === undefined
+        ? Math.min(8, Math.ceil(Math.abs(f - start) / Math.min(f, start) / 0.005))
+        : 1;
+    for (let j = 1; j <= intervals; j++) {
+      const sample = j === intervals ? f : start + (f - start) * (j / intervals);
+      if (!(vswrAt(sample) <= limit)) {
+        outside = sample;
+        break walk;
+      }
+      inside = sample;
     }
-    inside = f;
   }
   // Still inside at the end of the range.
   if (Number.isNaN(outside)) return { f: towards, open: true };
@@ -97,13 +124,14 @@ export function usableBandwidth(
   if (!Number.isFinite(highest) || !(lowest > 0)) return null;
   const steps = Number.isFinite(options.steps)
     ? Math.max(1, Math.floor(options.steps as number))
-    : 200;
+    : undefined;
   const bisections = Number.isFinite(options.bisections)
     ? Math.max(1, Math.floor(options.bisections as number))
     : 30;
   if (!(vswrAt(centre) <= limit)) return null;
-  const low = edge(vswrAt, centre, lowest, limit, steps, bisections);
-  const high = edge(vswrAt, centre, highest, limit, steps, bisections);
+  const checkpoints = options.checkpoints ?? [];
+  const low = edge(vswrAt, centre, lowest, limit, steps, bisections, checkpoints);
+  const high = edge(vswrAt, centre, highest, limit, steps, bisections, checkpoints);
   return {
     low: low.f,
     high: high.f,

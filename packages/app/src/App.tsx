@@ -689,7 +689,7 @@ export function App() {
       const arcs: Complex[][] = [];
       let z = preview.from ?? result.zin;
       for (const el of preview.elements) {
-        arcs.push(elementArc(el, z, f));
+        arcs.push(elementArc(el, z, f, undefined, design.z0));
         z = applyElement(el, z, f);
       }
       return { reach: [], arcs, marker: z, label: preview.description, color };
@@ -712,7 +712,7 @@ export function App() {
       const marker = applyElement(armedElement, result.zin, f);
       return {
         reach,
-        arcs: [elementArc(armedElement, result.zin, f)],
+        arcs: [elementArc(armedElement, result.zin, f, undefined, design.z0)],
         marker,
         label: `${armed.label} ${elementSummary(armedElement)}`,
         color,

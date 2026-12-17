@@ -52,7 +52,8 @@ export function groupDelay(frequencies: readonly number[], phasesDeg: readonly n
   for (let i = 0; i < n; i++) {
     const lo = Math.max(0, i - 1);
     const hi = Math.min(n - 1, i + 1);
-    out[i] = slope(lo, hi);
+    // A central difference must not bridge a transmission null or missing sample.
+    if (Number.isFinite(phi[i])) out[i] = slope(lo, hi);
   }
   return out;
 }
@@ -102,7 +103,8 @@ export function sweepResponse(sweep: readonly SweepPoint[]): Response {
   return {
     frequency,
     s21Db: sweep.map((p) => p.s21.db),
-    s11Db: sweep.map((p) => (p.info.gammaMag > 0 ? 20 * Math.log10(p.info.gammaMag) : -Infinity)),
+    // log10(0) gives -Infinity for a match and log10(NaN) preserves a gap.
+    s11Db: sweep.map((p) => 20 * Math.log10(p.info.gammaMag)),
     vswr: sweep.map((p) => p.info.vswr),
     r: sweep.map((p) => p.zin.re),
     x: sweep.map((p) => p.zin.im),

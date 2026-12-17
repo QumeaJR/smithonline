@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   complex,
   limitCost,
+  OPTIMIZE_FAIL,
   limitScale,
   limitStatus,
   type Ladder,
@@ -106,8 +107,8 @@ describe('limitCost', () => {
     expect(s11First).toBeCloseTo(10, 9);
   });
 
-  it('is 0 when no frequency is positive and no area edge is either', () => {
-    expect(limitCost(matched, [area({ f1: -1, f2: -2 })], [0, -5])([])).toBe(0);
+  it('cannot pass when no frequency is positive and no area edge is either', () => {
+    expect(limitCost(matched, [area({ f1: -1, f2: -2 })], [0, -5])([])).toBe(OPTIMIZE_FAIL);
   });
 
   it('an area outside the band is still sampled at its own edges', () => {

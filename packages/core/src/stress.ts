@@ -14,8 +14,19 @@
  * Voltages are peak, currents RMS: the peak voltage is what a capacitor's
  * rating is against, the RMS current is what heats a winding.
  */
-import type { Abcd } from './abcd.js';
-import { cabs, cadd, cdiv, cmul, complex, csub, TINY, type Complex } from './complex.js';
+import { throughAbcd, type Abcd } from './abcd.js';
+import {
+  isInfiniteReactance,
+  ZERO,
+  cabs,
+  cadd,
+  cdiv,
+  cmul,
+  complex,
+  csub,
+  TINY,
+  type Complex,
+} from './complex.js';
 import { elementAbcd, type Element, type LumpedElement } from './elements.js';
 import type { Ladder } from './ladder.js';
 import type { PartKind } from './realize/snap.js';
@@ -56,6 +67,7 @@ interface Node {
 
 /** [V2; I2] from [V1; I1]: the inverse of the ABCD matrix applied towards the load. */
 function towardsLoad(m: Abcd, v1: Complex, i1: Complex): Node {
+  if (m.isolated) return { v: ZERO, i: ZERO };
   const det = csub(cmul(m.a, m.d), cmul(m.b, m.c));
   return {
     v: cdiv(csub(cmul(m.d, v1), cmul(m.b, i1)), det),
@@ -101,17 +113,10 @@ export function ladderStress(ladder: Ladder, powerW: number): (ElementStress | n
 
   // Zin looking from the source, and the matrices element by element.
   const mats = els.map((el) => elementAbcd(el, f));
-  let z = ladder.load;
-  const zAt: Complex[] = [z];
-  for (const m of mats) {
-    const num = cadd(cmul(m.a, z), m.b);
-    const den = cadd(cmul(m.c, z), m.d);
-    z = cdiv(num, den);
-    zAt.push(z);
-  }
-  const zin = zAt[els.length] as Complex;
-  const iSource = cdiv(complex(vs, 0), cadd(complex(ladder.z0, 0), zin));
-  let node: Node = { v: cmul(iSource, zin), i: iSource };
+  const zin = mats.reduce((z, m) => throughAbcd(m, z), ladder.load);
+  const open = isInfiniteReactance(zin);
+  const iSource = open ? ZERO : cdiv(complex(vs, 0), cadd(complex(ladder.z0, 0), zin));
+  let node: Node = { v: open ? complex(vs) : cmul(iSource, zin), i: iSource };
   const nodes: Node[] = new Array<Node>(els.length + 1);
   nodes[els.length] = node;
   for (let k = els.length - 1; k >= 0; k--) {

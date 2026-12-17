@@ -17,7 +17,7 @@ function dbCell(v: number | undefined): string {
 
 function numCell(v: number | undefined, decimals = 3): string {
   if (v === undefined || Number.isNaN(v)) return NO_VALUE;
-  if (!Number.isFinite(v)) return '∞';
+  if (!Number.isFinite(v)) return v > 0 ? '∞' : '-∞';
   return v >= 1000 ? v.toExponential(2) : fmtNum(v, decimals);
 }
 
@@ -54,7 +54,9 @@ export function GainTable({ entry }: { readonly entry: SPlotEntry | null }) {
         <thead>
           <tr>
             <th>f</th>
-            <th title="Maximum available gain, K above 1">MAG dB</th>
+            <th title="Maximum available gain for K > 1 and |Δ| < 1, including the K = 1 limit">
+              MAG dB
+            </th>
             <th title="Maximum stable gain |s21/s12|">MSG dB</th>
             <th title="Rollett stability factor">K</th>
             <th title="Edwards and Sinsky stability measure">μ</th>

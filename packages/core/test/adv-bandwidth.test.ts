@@ -72,12 +72,13 @@ describe('usableBandwidth vswrAt misbehaving', () => {
     expect(r?.span).toBeLessThan(1);
   });
 
-  it.fails('a narrow out-of-band spike between coarse steps is not reported as open', () => {
-    // Fails the limit only inside 1.30..1.31 GHz, inside one coarse step (2.2 % of centre).
+  it('resolves a 10 MHz excursion at 1.3 GHz between the original coarse steps', () => {
+    // The original upper grid stepped by 35 MHz.
     const v = (f: number): number => (f > 1.3e9 && f < 1.31e9 ? 50 : 1.2);
     const r = usableBandwidth(v, C, 2);
     // The honest result is a high edge at 1.3 GHz; reporting highOpen = true says VSWR is fine up to 8 GHz.
     expect(r?.highOpen).toBe(false);
+    expect(r?.high).toBeCloseTo(1.3e9, 0);
   });
 
   it('non-monotonic: band that re-enters the limit after leaving it is bounded by the first exit', () => {

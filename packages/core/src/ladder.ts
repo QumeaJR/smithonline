@@ -31,7 +31,7 @@ export interface Ladder {
 }
 
 export interface EvaluateOptions {
-  /** Points per element locus; 0 skips the arcs. Default 32. */
+  /** Fixed steps per locus piece. Default follows chart angle, 0 skips the arcs. */
   readonly arcSteps?: number;
 }
 
@@ -66,7 +66,7 @@ export function evaluateAt(
   load: Complex,
   options: EvaluateOptions = {},
 ): LadderResult {
-  const arcSteps = options.arcSteps ?? 32;
+  const { arcSteps } = options;
   const datapoints: Complex[] = [load];
   const arcs: Complex[][] = [];
   let m = IDENTITY;
@@ -77,7 +77,11 @@ export function evaluateAt(
     const before = z;
     z = throughAbcd(mi, z);
     datapoints.push(z);
-    arcs.push(arcSteps > 0 ? elementArc(el, before, frequency, arcSteps) : []);
+    arcs.push(
+      arcSteps === undefined || arcSteps > 0
+        ? elementArc(el, before, frequency, arcSteps, ladder.z0)
+        : [],
+    );
   }
   const info = datapoints.map((p) => datapointInfo(p, ladder.z0));
   return {

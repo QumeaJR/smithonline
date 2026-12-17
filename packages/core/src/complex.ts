@@ -26,6 +26,13 @@ export const ZERO: Complex = complex(0, 0);
 export const ONE: Complex = complex(1, 0);
 export const J: Complex = complex(0, 1);
 
+/** Limit of -j/(ωC) for C → 0+, also the susceptance of a shorted inductor.
+ * Keep this distinct from NaN (missing data) and from any finite reactance. */
+export const NEGATIVE_INFINITE_REACTANCE: Complex = complex(0, -Infinity);
+export function isInfiniteReactance(x: Complex): boolean {
+  return x.re === 0 && x.im === -Infinity;
+}
+
 export function cadd(a: Complex, b: Complex): Complex {
   return complex(a.re + b.re, a.im + b.im);
 }
@@ -56,7 +63,7 @@ export function cdiv(a: Complex, b: Complex): Complex {
 
 /** 1 / a. */
 export function cinv(a: Complex): Complex {
-  return cdiv(ONE, a);
+  return isInfiniteReactance(a) ? ZERO : cdiv(ONE, a);
 }
 
 /** Magnitude |z|, computed with Math.hypot to avoid overflow. */

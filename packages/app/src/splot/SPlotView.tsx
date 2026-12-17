@@ -86,7 +86,11 @@ function msgWhereUnstable(a: SPlotAnalysis): (number | null)[] | null {
   if (!a.msgDb || !a.k) return null;
   const k = a.k;
   return a.msgDb.map((v, i) =>
-    (k[i] as number) < 1 || (k[i - 1] ?? 2) < 1 || (k[i + 1] ?? 2) < 1 ? v : null,
+    Number.isFinite(k[i]) &&
+    ((k[i] as number) < 1 ||
+      (Number.isFinite(a.magDb?.[i]) && ((k[i - 1] ?? 2) < 1 || (k[i + 1] ?? 2) < 1)))
+      ? v
+      : null,
   );
 }
 
@@ -158,7 +162,7 @@ function buildPanels(
     },
     {
       key: 'gain',
-      title: 'Gain, dB: MAG where K > 1, MSG where K < 1',
+      title: 'Gain, dB: MAG on the stable branch, MSG for K < 1',
       left: DB_AXIS,
       series: perFile((f) => [
         ...series(f, 'mag', 'MAG', f.analysis.magDb),
