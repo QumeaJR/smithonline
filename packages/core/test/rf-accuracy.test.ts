@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   complex,
+  ladderSParameters,
+  ladderStress,
+  sensitivityAt,
   datapointInfo,
   evaluateLadder,
   zToGamma,
@@ -120,5 +123,68 @@ describe('default Smith chart sampling', () => {
     }
     expect(Math.abs(length - (32 * 2 * Math.PI) / 3)).toBeLessThan(0.01);
     expect(evaluateLadder(n, { arcSteps: 4 }).arcs[0]).toHaveLength(5);
+  });
+});
+
+describe('ideal zero-valued reactive elements at 60 GHz', () => {
+  const open = { kind: 'C', orientation: 'series', value: 0 } as const;
+  const short = { kind: 'L', orientation: 'shunt', value: 0 } as const;
+  const f = 60e9;
+  const at = (...elements: Ladder['elements']): Ladder => ({ ...through, frequency: f, elements });
+  it('passes through a shunt open and a series short without residual reactance', () => {
+    const l = at({ ...open, orientation: 'shunt' }, { ...short, orientation: 'series' });
+    const result = evaluateLadder(l);
+    expect(result.zin).toEqual(complex(50));
+    expect(result.info.at(-1)?.gammaMag).toBe(0);
+    expect(result.s21.mag).toBeCloseTo(1, 14);
+    expect(ladderSParameters(l, f).s21.re).toBe(1);
+  });
+  it('isolates both ports and draws the correct rim endpoint even for repeated breaks', () => {
+    for (const [part, sign] of [
+      [open, 1],
+      [short, -1],
+    ] as const) {
+      const l = at(part, part);
+      const result = evaluateLadder(l);
+      expect(result.s21).toMatchObject({ mag: 0, db: -Infinity });
+      expect(result.info.at(-1)).toMatchObject({ gammaMag: 1, vswr: Infinity });
+      for (const arc of result.arcs) {
+        expect(arc.every((z) => Number.isFinite(zToGamma(z, 50).re))).toBe(true);
+        expect(zToGamma(arc.at(-1)!, 50).re).toBe(sign);
+      }
+      const s = ladderSParameters(l, f);
+      expect(s.s12.re).toBe(0);
+      expect(s.s21.re).toBe(0);
+      expect(s.s11.re).toBe(sign);
+      expect(s.s22.re).toBe(sign);
+      const stress = ladderStress(l, 1);
+      expect(stress[0]).toMatchObject({ vPeak: 0, iRms: 0 });
+      expect(stress[1]?.vPeak).toBeCloseTo(sign === 1 ? 20 : 0, 12);
+      expect(stress[1]?.iRms).toBeCloseTo(sign === 1 ? 0 : 0.4 / Math.SQRT2, 12);
+    }
+  });
+  it('keeps the source network and the load network independent', () => {
+    const r = { kind: 'R', orientation: 'shunt', value: 50 } as const;
+    const l = at({ ...r, value: 100 }, open, r);
+    expect(evaluateLadder(l).zin.re).toBeCloseTo(50, 12);
+    const s = ladderSParameters(l, f);
+    expect(s.s11.re).toBeCloseTo(0, 14);
+    expect(s.s22.re).toBeCloseTo(1 / 3, 14);
+    expect(s.s21.re).toBe(0);
+    const sensitivity = sensitivityAt(l.elements, l.load, 50, f);
+    expect(sensitivity.dZin[0]?.re).toBeCloseTo(0, 12);
+    expect(sensitivity.dZin[1]?.re).toBeCloseTo(1, 12);
+  });
+  it('retains pad, via and winding parasitics at the limit', () => {
+    const w = 2 * Math.PI * f;
+    const padded = at({ ...open, parasitics: { pad: 2 / w / 50 } });
+    expect(evaluateLadder(padded).zin.im).toBeCloseTo(-50, 12);
+    expect(evaluateLadder(padded).s21.mag).toBe(0);
+    const via = at({ ...short, board: { via: 50 / w } });
+    expect(evaluateLadder(via).zin.re).toBeCloseTo(25, 12);
+    expect(evaluateLadder(via).zin.im).toBeCloseTo(25, 12);
+    const esr = at({ ...short, parasitics: { esr: 50 } });
+    expect(evaluateLadder(esr).zin.re).toBeCloseTo(25, 12);
+    expect(evaluateLadder(at({ ...open, value: 1e-18 })).s21.mag).toBeGreaterThan(0);
   });
 });

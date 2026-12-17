@@ -171,10 +171,10 @@ export function designToAscii(
       })),
       noiseDb: tp.noise ? design.noiseCircles : [],
       stability: design.showStability
-        ? [
-            { plane: 1, stableInside: sourceStabilityCircle(tp.s).stableInside, k: st.k },
-            { plane: 2, stableInside: loadStabilityCircle(tp.s).stableInside, k: st.k },
-          ]
+        ? ([1, 2] as const).flatMap((plane) => {
+            const c = plane === 1 ? sourceStabilityCircle(tp.s) : loadStabilityCircle(tp.s);
+            return c.kind === 'circle' ? [{ plane, stableInside: c.stableInside, k: st.k }] : [];
+          })
         : [],
     };
   }

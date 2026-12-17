@@ -1105,6 +1105,7 @@ tr.sel td {
 }
 
 /* Two-port device circles (colours in the token block at the top) */
+.device-circles .stability path,
 .device-circles .stability circle {
   stroke: var(--stab);
   stroke-width: 1.5px;

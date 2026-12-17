@@ -16,11 +16,13 @@ import {
   csub,
   cargDeg,
   ONE,
+  isInfiniteReactance,
   type Complex,
 } from './complex.js';
 
 /** Gamma = (Z - Z0) / (Z + Z0). */
 export function zToGamma(z: Complex, z0: number): Complex {
+  if (isInfiniteReactance(z)) return ONE;
   return cdiv(csub(z, complex(z0)), cadd(z, complex(z0)));
 }
 
@@ -41,6 +43,7 @@ export function yToZ(y: Complex): Complex {
 
 /** Gamma = (Y0 - Y) / (Y0 + Y) with Y0 = 1 / Z0. */
 export function yToGamma(y: Complex, z0: number): Complex {
+  if (isInfiniteReactance(y)) return complex(-1);
   const y0 = complex(1 / z0);
   return cdiv(csub(y0, y), cadd(y0, y));
 }

@@ -23,10 +23,11 @@ export function abcdMatrixToS(m: Abcd, z0: number): SParameters {
   const bz = cscale(m.b, 1 / z0);
   const cz = cscale(m.c, z0);
   const delta = cadd(cadd(m.a, bz), cadd(cz, m.d));
-  const s21 = cdiv(complex(2), delta);
-  const s12 = reciprocalWithinRounding(m.a, m.b, m.c, m.d)
-    ? s21
-    : cdiv(cscale(csub(cmul(m.a, m.d), cmul(m.b, m.c)), 2), delta);
+  const s21 = m.isolated ? complex(0) : cdiv(complex(2), delta);
+  const s12 =
+    m.isolated || reciprocalWithinRounding(m.a, m.b, m.c, m.d)
+      ? s21
+      : cdiv(cscale(csub(cmul(m.a, m.d), cmul(m.b, m.c)), 2), delta);
   return {
     s11: cdiv(csub(cadd(m.a, bz), cadd(cz, m.d)), delta),
     s12,

@@ -169,7 +169,7 @@ export interface SPlotAnalysis {
   readonly returnLoss2: readonly number[] | null;
   readonly k: readonly number[] | null;
   readonly mu: readonly number[] | null;
-  /** MAG in dB where K >= 1 (K within 1e-9 of 1 counts as 1), NaN elsewhere. */
+  /** MAG in dB for stable devices, including the K = 1 limit. NaN elsewhere. */
   readonly magDb: readonly number[] | null;
   /** MSG in dB, |s21 / s12|, at every point. */
   readonly msgDb: readonly number[] | null;
@@ -212,7 +212,7 @@ export function analyze(data: TouchstoneData): SPlotAnalysis {
       k.push(st.k);
       mu.push(st.mu);
       msgDb.push(linearToDb(msg(s)));
-      magDb.push(linearToDb(mag(s)));
+      magDb.push(linearToDb(mag(s, st)));
     }
   }
   return {

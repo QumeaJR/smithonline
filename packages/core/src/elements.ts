@@ -26,6 +26,8 @@ import {
   csinh,
   csub,
   TINY,
+  NEGATIVE_INFINITE_REACTANCE,
+  isInfiniteReactance,
   type Complex,
 } from './complex.js';
 import { cascade, seriesAbcd, shuntAbcd, throughAbcd, type Abcd } from './abcd.js';
@@ -243,7 +245,7 @@ export function isShunt(el: Element): boolean {
   }
 }
 
-/** Zero is not a usable value for a reactive part; treat it as "almost zero" as QuickSmith does. */
+/** Guard denominators for degenerate lines, stubs and transformer ratios. */
 function nz(v: number): number {
   return v === 0 ? TINY : v;
 }
@@ -262,15 +264,18 @@ export function branchImpedance(el: LumpedElement, w: number): Complex {
       return complex(el.value, 0);
     case 'L': {
       // (R_Q + ESR + jwL) || Cp: the real inductor with its winding capacitance.
-      const x = w * nz(el.value);
+      const x = w * el.value;
       const p = el.parasitics;
       const series = complex((idealQ(el.q) ? 0 : x / (el.q as number)) + (p?.esr ?? 0), x);
       const cp = p?.cp ?? 0;
-      return cp > 0 ? cinv(cadd(cinv(series), complex(0, w * cp))) : series;
+      return cp > 0 && (series.re !== 0 || series.im !== 0)
+        ? cinv(cadd(cinv(series), complex(0, w * cp)))
+        : series;
     }
     case 'C': {
       // R_Q + jwESL + 1/(jwC): the real capacitor with its series inductance.
-      const x = -1 / (w * nz(el.value));
+      if (el.value === 0) return NEGATIVE_INFINITE_REACTANCE;
+      const x = -1 / (w * el.value);
       const esl = el.parasitics?.esl ?? 0;
       return complex(idealQ(el.q) ? 0 : -x / (el.q as number), x + w * esl);
     }
@@ -379,6 +384,9 @@ export function traceOf(el: Element): MicrostripTrace | null {
 export function shuntAdmittance(el: LumpedElement, w: number): Complex {
   const z = branchImpedance(el, w);
   const via = viaInductanceOf(el);
+  // A zero C leaves the node pad. A zero L still has its ESR and via.
+  if (el.kind === 'L' && el.value === 0 && z.re === 0 && z.im === 0 && via === 0)
+    return NEGATIVE_INFINITE_REACTANCE;
   const y = cinv(via > 0 ? cadd(z, complex(0, w * via)) : z);
   const pad = padCapacitance(el);
   return pad !== 0 ? cadd(y, complex(0, (w * pad) / 2)) : y;
@@ -487,8 +495,21 @@ export function elementArc(el: Element, z: Complex, f: number, steps?: number, z
   // denominator's argument on its circle. Use the sine rule to sample equal
   // angles, so a large reactance cannot draw a chord through the centre.
   const segment = (from: Complex, delta: Complex, reference: number): Complex[] => {
-    const to = cadd(from, delta);
+    if (isInfiniteReactance(from)) return [from, from];
     const a = from.re + reference;
+    if (isInfiniteReactance(delta)) {
+      // An unbounded reactance has no uniform physical step. Walk the
+      // finite angle to the open (or the short on an admittance arc).
+      const start = Math.atan2(from.im, a);
+      const angle = start + Math.PI / 2;
+      const count = steps === undefined ? Math.max(n, Math.ceil((128 * angle) / Math.PI)) : n;
+      const path = [from];
+      for (let i = 1; i < count; i++)
+        path.push(complex(from.re, a * Math.tan(start - (angle * i) / count)));
+      path.push(delta);
+      return path;
+    }
+    const to = cadd(from, delta);
     const b = to.re + reference;
     const angle = Math.abs(Math.atan2(to.im, b) - Math.atan2(from.im, a));
     const angular = steps === undefined && a > 0 && b > 0 && angle > 1e-8 && angle < Math.PI;

@@ -20,7 +20,6 @@ import {
   isShunt,
   lengthFromWavelengths,
   linearToDb,
-  msg,
   mag,
   noiseFigureDb,
   sourceStabilityCircle,
@@ -30,6 +29,7 @@ import {
   type Complex,
   type SParameters,
 } from '@smithonline/core';
+import { stableSide } from './circles';
 import { targetOf, type TwoPort } from './design';
 import { fmtComplex, fmtNum } from './format';
 import {
@@ -360,9 +360,11 @@ const lna: Tour = {
         const s = d.twoPort?.s;
         if (!s) return edited();
         const st = stability(s);
-        const gain = Number.isNaN(mag(s))
-          ? `K < 1, so MAG does not exist and the best you can quote is MSG = ${fmtNum(linearToDb(msg(s)), 1)} dB`
-          : `MAG = ${fmtNum(gmaxDb(s), 1)} dB`;
+        const gain = Number.isNaN(gmaxDb(s))
+          ? 'MAG is unavailable for this device'
+          : Number.isNaN(mag(s))
+            ? `K < 1, so MAG does not exist and the best you can quote is MSG = ${fmtNum(gmaxDb(s), 1)} dB`
+            : `MAG = ${fmtNum(gmaxDb(s), 1)} dB`;
         return [
           `An illustrative transistor at ${hz(d.frequency)} (made-up values for this tour, not a datasheet part): S11 = ${polar(s.s11)}, S21 = ${polar(s.s21)}, S12 = ${polar(s.s12)}, S22 = ${polar(s.s22)}.`,
           `Rollett K = ${fmtNum(st.k, 2)}, |Δ| = ${fmtNum(st.deltaMag, 2)}, μ = ${fmtNum(st.mu, 2)}: the device is ${st.unconditionallyStable ? 'unconditionally stable' : 'only conditionally stable'}. ${gain}.`,
@@ -378,11 +380,13 @@ const lna: Tour = {
         if (!s) return edited();
         // The circle the chart draws, from the same formula.
         const c = sourceStabilityCircle(s);
+        if (c.kind !== 'circle')
+          return [`The output is stable ${stableSide(c)} in the source plane.`];
         const centre = cabs(c.center);
         const crosses = Math.abs(centre - c.radius) < 1 && centre + c.radius > 1;
         const originStable = centre < c.radius === c.stableInside;
         return [
-          `The input stability circle marks the source impedances for which the output reflection reaches |Γout| = 1, where the stage would oscillate. Here it has its centre at Γ = ${polar(c.center)} and radius ${fmtNum(c.radius, 2)}, and the stable side is the ${c.stableInside ? 'inside' : 'outside'}.`,
+          `The input stability circle marks the source impedances for which the output reflection reaches |Γout| = 1. Here it has its centre at Γ = ${polar(c.center)} and radius ${fmtNum(c.radius, 2)}, and the stable side is the ${c.stableInside ? 'inside' : 'outside'}.`,
           crosses
             ? 'The circle cuts into the chart, so some passive source impedances are unstable. The chart marks the stable side. Keep the source impedance on it, with margin.'
             : originStable
@@ -431,12 +435,14 @@ const lna: Tour = {
             'With the source at Γopt this device is potentially unstable, so the available gain is not defined there and no gain circle is drawn. Look at the stability circle first.',
           ];
         }
+        if (!Number.isFinite(gmaxDb(s)))
+          return ['This device has no valid maximum available gain for comparison.'];
         const ceiling = Number.isNaN(mag(s))
-          ? `MSG = ${fmtNum(linearToDb(msg(s)), 1)} dB`
+          ? `MSG = ${fmtNum(gmaxDb(s), 1)} dB`
           : `MAG = ${fmtNum(gmaxDb(s), 1)} dB`;
         return [
           `The available gain circle for Ga = ${d.gainCircles.map((g) => `${fmtNum(g.gainDb, 2)} dB`).join(', ')} passes through Γopt: this is the gain the stage delivers when it is tuned for the lowest noise.`,
-          `Against the ceiling of ${ceiling}, tuning for noise gives up ${fmtNum(Math.max(linearToDb(msg(s)) - gaOpt, 0), 1)} dB of gain. That is the price of NFmin, and the circles show how much of it you can buy back by moving the source impedance towards the gain centre, at the cost of noise.`,
+          `Against the ceiling of ${ceiling}, tuning for noise gives up ${fmtNum(Math.max(gmaxDb(s) - gaOpt, 0), 1)} dB of gain. That is the price of NFmin, and the circles show how much of it you can buy back by moving the source impedance towards the gain centre, at the cost of noise.`,
         ];
       },
     },

@@ -18,6 +18,8 @@ import {
   complex,
   csub,
   ONE,
+  NEGATIVE_INFINITE_REACTANCE,
+  isInfiniteReactance,
   ZERO,
   type Complex,
 } from './complex.js';
@@ -27,6 +29,10 @@ export interface Abcd {
   readonly b: Complex;
   readonly c: Complex;
   readonly d: Complex;
+  /** A series open or shunt short has no finite transmission matrix.
+   * Keep its rank-one limit up to scale for the two port impedances.
+   * Both transmissions are exactly zero, independent of this scale. */
+  readonly isolated?: true;
 }
 
 /**
@@ -52,26 +58,47 @@ export const IDENTITY: Abcd = { a: ONE, b: ZERO, c: ZERO, d: ONE };
 
 /** A series impedance. */
 export function seriesAbcd(z: Complex): Abcd {
+  if (isInfiniteReactance(z)) return { a: ZERO, b: ONE, c: ZERO, d: ZERO, isolated: true };
   return { a: ONE, b: z, c: ZERO, d: ONE };
 }
 
 /** A shunt admittance. */
 export function shuntAbcd(y: Complex): Abcd {
+  if (isInfiniteReactance(y)) return { a: ZERO, b: ZERO, c: ONE, d: ZERO, isolated: true };
   return { a: ONE, b: ZERO, c: y, d: ONE };
 }
 
 /** Matrix product m * n: n is nearer the load, m nearer the source. */
 export function cascade(m: Abcd, n: Abcd): Abcd {
-  return {
+  if (m.isolated && n.isolated) {
+    // Adjacent opens (or shorts) can give the zero matrix. Join a nonzero
+    // input column to a nonzero output row, discarding the isolated middle.
+    const [v, i] = inputColumn(m);
+    const first = Math.max(cabs(n.a), cabs(n.b)) > Math.max(cabs(n.c), cabs(n.d));
+    const x = first ? n.a : n.c,
+      y = first ? n.b : n.d;
+    return { a: cmul(v, x), b: cmul(v, y), c: cmul(i, x), d: cmul(i, y), isolated: true };
+  }
+  const product: Abcd = {
     a: cadd(cmul(m.a, n.a), cmul(m.b, n.c)),
     b: cadd(cmul(m.a, n.b), cmul(m.b, n.d)),
     c: cadd(cmul(m.c, n.a), cmul(m.d, n.c)),
     d: cadd(cmul(m.c, n.b), cmul(m.d, n.d)),
   };
+  return m.isolated || n.isolated ? { ...product, isolated: true } : product;
+}
+
+function inputColumn(m: Abcd): [Complex, Complex] {
+  return Math.max(cabs(m.a), cabs(m.c)) > Math.max(cabs(m.b), cabs(m.d)) ? [m.a, m.c] : [m.b, m.d];
 }
 
 /** Apply one two-port to the impedance behind it: Zin = (A Z + B) / (C Z + D). */
 export function throughAbcd(m: Abcd, z: Complex): Complex {
+  if (m.isolated || isInfiniteReactance(z)) {
+    const [v, i] = m.isolated ? inputColumn(m) : [m.a, m.c];
+    if (i.re === 0 && i.im === 0 && cabs(v) > 0) return NEGATIVE_INFINITE_REACTANCE;
+    return cdiv(v, i);
+  }
   return cdiv(cadd(cmul(m.a, z), m.b), cadd(cmul(m.c, z), m.d));
 }
 
@@ -88,7 +115,7 @@ export interface Transmission {
  * source EMF is Vs = V1 + I1 Z0. Then |S21|^2 = 4 Z0 Re(YL) / |Vs|^2.
  */
 export function transmissionS21(m: Abcd, zLoad: Complex, z0: number): Transmission {
-  if (!(zLoad.re > 0)) return { db: -Infinity, mag: 0, angleDeg: 0 };
+  if (m.isolated || !(zLoad.re > 0)) return { db: -Infinity, mag: 0, angleDeg: 0 };
   const yl = cinv(zLoad);
   const v1 = cadd(m.a, cmul(m.b, yl));
   const i1 = cadd(m.c, cmul(m.d, yl));

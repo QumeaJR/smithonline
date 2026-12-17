@@ -82,3 +82,24 @@ describe('usableBandwidth', () => {
     expect(bw?.low).toBeLessThan(96e6);
   });
 });
+
+it('merges unsorted extra probes with the grid in both directions and stops at the nearest break', () => {
+  const seen: number[] = [];
+  const v = (f: number): number => {
+    seen.push(f);
+    return Math.abs(f - 98) < 0.1 || Math.abs(f - 103) < 0.1 || f < 90 || f > 110 ? 3 : 1;
+  };
+  const band = usableBandwidth(v, 100, 2, {
+    min: 50,
+    max: 150,
+    steps: 5,
+    checkpoints: [120, 103, 98, 103, 70, Infinity, NaN, 97, 100, 151],
+  });
+  expect(band?.low).toBeCloseTo(98.1, 7);
+  expect(band?.high).toBeCloseTo(102.9, 7);
+  expect(Math.min(...seen)).toBe(98);
+  expect(Math.max(...seen)).toBe(103);
+  expect(
+    usableBandwidth(v, 100, 2, { min: 50, max: 150, steps: 5, checkpoints: [120, 70] })?.high,
+  ).toBeCloseTo(110, 6);
+});
