@@ -274,6 +274,8 @@ export function encodeDesign(design: Design, options: EncodeOptions = {}): strin
   // build is (linkBuild): the reader always takes what the writer wrote.
   rounded.elements = rounded.elements.map((el, i) => {
     const own = elements[i];
+    // A pinned value must survive opening a compact link unchanged.
+    if (own?.fixedForOptimization) return own;
     return own && !isElement(el) && isElement(own) ? own : el;
   });
   if (options.partData) {
@@ -541,7 +543,13 @@ export function elementsOf(raw: unknown): Element[] | null {
         } as Element)
       : el.kind === 'microstrip'
         ? ({
-            ...pick(el as unknown as Record<string, unknown>, ['id', 'color', 'note', 'locked']),
+            ...pick(el as unknown as Record<string, unknown>, [
+              'id',
+              'color',
+              'note',
+              'locked',
+              'fixedForOptimization',
+            ]),
             kind: 'microstrip',
             width: el.width,
             length: el.length,
