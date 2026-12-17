@@ -167,11 +167,13 @@ export function LimitPanel({ response }: LimitPanelProps) {
                 <span className="status small">
                   {status === null
                     ? response
-                      ? 'no sweep point inside'
+                      ? 'insufficient data (no valid samples)'
                       : ''
                     : status.worst > 0
                       ? `breached by ${Number.isFinite(status.worst) ? amount(status.worst) : 'a total reflection'} at ${fmtFrequency(status.frequency)}`
-                      : `margin ${amount(status.worst)}`}
+                      : status.incomplete
+                        ? 'insufficient data (partial coverage)'
+                        : `margin ${amount(status.worst)}`}
                 </span>
                 <button
                   type="button"

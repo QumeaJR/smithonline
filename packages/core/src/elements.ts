@@ -467,7 +467,8 @@ export function applyElement(el: Element, z: Complex, f: number): Complex {
 
 /**
  * The locus the element traces on the chart while it grows from nothing to
- * its full value, as `steps + 1` impedances from z to applyElement(el, z, f).
+ * its full value. With explicit steps keep uniform sampling of the physical
+ * parameter. By default, resolve the arc on the chart at reference z0.
  *
  * A series part adds its impedance, so the path is the straight segment in
  * the impedance plane (the constant-R arc for a pure reactance). A shunt part
@@ -476,30 +477,64 @@ export function applyElement(el: Element, z: Complex, f: number): Complex {
  * is walked by length, a transformer by its ratio. A series part with pad
  * capacitance walks its three pieces in turn: pad, branch, pad.
  */
-export function elementArc(el: Element, z: Complex, f: number, steps = 32): Complex[] {
-  const n = Math.max(1, Math.floor(steps));
+export function elementArc(el: Element, z: Complex, f: number, steps?: number, z0 = 50): Complex[] {
+  const n = Math.max(1, Math.floor(steps ?? 32));
   const points: Complex[] = [];
   const fraction = (i: number): number => i / n;
 
-  const shuntPath = (from: Complex, dy: Complex): Complex[] => {
-    const y = cinv(from);
-    const out: Complex[] = [];
-    for (let i = 0; i <= n; i++) out.push(cinv(cadd(y, cscale(dy, fraction(i)))));
+  // Gamma is a translation and scaling of 1/(Z + Z0), or of 1/(Y + Y0).
+  // A straight segment in Z or Y therefore sweeps twice the change in the
+  // denominator's argument on its circle. Use the sine rule to sample equal
+  // angles, so a large reactance cannot draw a chord through the centre.
+  const segment = (from: Complex, delta: Complex, reference: number): Complex[] => {
+    const to = cadd(from, delta);
+    const a = from.re + reference;
+    const b = to.re + reference;
+    const angle = Math.abs(Math.atan2(to.im, b) - Math.atan2(from.im, a));
+    const angular = steps === undefined && a > 0 && b > 0 && angle > 1e-8 && angle < Math.PI;
+    const count = angular ? Math.max(n, Math.ceil((128 * angle) / Math.PI)) : n;
+    const start = Math.hypot(a, from.im);
+    const end = Math.hypot(b, to.im);
+    const out = [from];
+    for (let i = 1; i < count; i++) {
+      let t = i / count;
+      if (angular) {
+        const left = start * Math.sin(t * angle);
+        const right = end * Math.sin((1 - t) * angle);
+        t = left / (left + right);
+      }
+      out.push(cadd(from, cscale(delta, t)));
+    }
+    out.push(to);
     return out;
   };
+  const shuntPath = (from: Complex, dy: Complex): Complex[] =>
+    segment(cinv(from), dy, 1 / z0).map(cinv);
+
+  // A half wavelength makes a full turn. Bound SVG size on extreme inputs
+  // and break the stroke rather than connecting undersampled turns.
+  const linePath = (phase: number, at: (t: number) => Complex): Complex[] => {
+    const count =
+      steps === undefined ? Math.max(n, Math.ceil((128 * Math.abs(phase)) / Math.PI)) : n;
+    if (steps === undefined && !(count <= 8192)) return [z, complex(NaN, NaN), at(1)];
+    return Array.from({ length: count + 1 }, (_, i) => at(i / count));
+  };
+  const tracePath = (t: MicrostripTrace | null): Complex[] =>
+    t
+      ? linePath(microstripProperties(t.stackup, t.width, f).beta * t.length, (fraction) =>
+          throughAbcd(traceAbcd({ ...t, length: t.length * fraction }, f), z),
+        )
+      : [];
   const shuntArc = (dy: Complex): Complex[] => {
     points.push(...shuntPath(z, dy));
     return points;
   };
 
   switch (el.kind) {
-    case 'line': {
-      for (let i = 0; i <= n; i++) {
-        const part = { ...el, length: el.length * fraction(i) };
-        points.push(applyElement(part, z, f));
-      }
-      return points;
-    }
+    case 'line':
+      return linePath(electricalLengthRad(el, f), (t) =>
+        applyElement({ ...el, length: el.length * t }, z, f),
+      );
     case 'openStub':
     case 'shortStub':
       return shuntArc(stubAdmittance(el, f));
@@ -510,44 +545,26 @@ export function elementArc(el: Element, z: Complex, f: number, steps = 32): Comp
       }
       return points;
     }
-    case 'microstrip': {
-      for (let i = 0; i <= n; i++) {
-        points.push(
-          throughAbcd(microstripAbcd(el.stackup, el.width, el.length * fraction(i), f), z),
-        );
-      }
-      return points;
-    }
+    case 'microstrip':
+      return tracePath(el);
     case 'part': {
       // The trace first, as for a lumped part; then the part as one step, a straight path in
       // impedance (series) or admittance (shunt) from where the trace ends to the output.
-      const trace = traceOf(el);
-      const lead: Complex[] = [];
-      if (trace) {
-        for (let i = 0; i <= n; i++) {
-          lead.push(throughAbcd(traceAbcd({ ...trace, length: trace.length * fraction(i) }, f), z));
-        }
-      }
+      const lead = tracePath(traceOf(el));
       const from = lead.length > 0 ? (lead[lead.length - 1] as Complex) : z;
-      const to = throughAbcd(partAbcd(el.part, el.orientation, f, partViaOf(el)), from);
+      // Use the same fitted scale, pad and trace as the evaluated node.
+      const to = applyElement(el, z, f);
       let part: Complex[];
       if (el.orientation === 'shunt') {
         part = shuntPath(from, csub(cinv(to), cinv(from)));
       } else {
-        part = [];
-        for (let i = 0; i <= n; i++) part.push(cadd(from, cscale(csub(to, from), fraction(i))));
+        part = segment(from, csub(to, from), z0);
       }
       return lead.length > 0 ? [...lead, ...part.slice(1)] : part;
     }
     default: {
       // A trace on the load side is walked first, by length; the part starts where it ends.
-      const trace = traceOf(el);
-      const lead: Complex[] = [];
-      if (trace) {
-        for (let i = 0; i <= n; i++) {
-          lead.push(throughAbcd(traceAbcd({ ...trace, length: trace.length * fraction(i) }, f), z));
-        }
-      }
+      const lead = tracePath(traceOf(el));
       const from = lead.length > 0 ? (lead[lead.length - 1] as Complex) : z;
       const w = 2 * Math.PI * f;
       let part: Complex[];
@@ -559,9 +576,7 @@ export function elementArc(el: Element, z: Complex, f: number, steps = 32): Comp
         const yPad = complex(0, (w * pad) / 2);
         part = pad !== 0 ? shuntPath(from, yPad) : [from];
         const z1 = part[part.length - 1] as Complex;
-        for (let i = 1; i <= n; i++) {
-          part.push(cadd(z1, cscale(zb, fraction(i))));
-        }
+        part.push(...segment(z1, zb, z0).slice(1));
         if (pad !== 0) part.push(...shuntPath(part[part.length - 1] as Complex, yPad).slice(1));
       }
       return lead.length > 0 ? [...lead, ...part.slice(1)] : part;

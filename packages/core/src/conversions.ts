@@ -95,14 +95,18 @@ export interface DatapointInfo {
 
 export function datapointInfo(z: Complex, z0: number): DatapointInfo {
   const gamma = zToGamma(z, z0);
-  const gammaMag = cabs(gamma);
+  // A finite pure reactance lies exactly on the rim. A one-ulp error here
+  // would turn total reflection into a large but finite VSWR and loss.
+  const gammaMag =
+    z.re === 0 && Number.isFinite(z.im) && z0 > 0 && Number.isFinite(z0) ? 1 : cabs(gamma);
   return {
     z,
     y: zToY(z),
     gamma,
     gammaMag,
     gammaAngleDeg: gammaMag === 0 ? 0 : cargDeg(gamma),
-    vswr: vswr(gammaMag),
+    // A missing datapoint (e.g. past a part's data) is distinct from a short.
+    vswr: Number.isNaN(gammaMag) ? NaN : vswr(gammaMag),
     returnLossDb: returnLossDb(gammaMag),
     mismatchLossDb: mismatchLossDb(gammaMag),
     q: qFactor(z),

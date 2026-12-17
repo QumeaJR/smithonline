@@ -40,7 +40,7 @@ export function fmtSig(v: number, digits = 4): string {
 }
 
 export function fmtDb(v: number, decimals = 2): string {
-  return Number.isFinite(v) ? `${fmtNum(v, decimals)} dB` : Number.isNaN(v) ? NO_VALUE : '∞';
+  return Number.isFinite(v) ? `${fmtNum(v, decimals)} dB` : fmtNum(v);
 }
 
 export function fmtDeg(v: number, decimals = 1): string {

@@ -4,6 +4,8 @@ import {
   measuredLoadInfo,
   limitCost,
   primaryValueOf,
+  withPrimaryValue,
+  OPTIMIZE_FAIL,
   scoringFrequencies,
   sweepPoints,
   worstVswr,
@@ -21,6 +23,7 @@ import {
   measuredLoadLine,
   measuredPoints,
 } from '../lib/measuredLoad';
+import { designLadder, effectiveElements } from '../lib/realize';
 import { elementName } from '../lib/elements';
 import { fmtFrequency, fmtNum } from '../lib/format';
 import { startOptimizer, type OptimizeJob } from '../lib/optimizer';
@@ -100,29 +103,19 @@ export function BandOptimizer() {
   const limits = useMemo(() => design.limits ?? [], [design.limits]);
   // Limit areas only count as the cost when there are some.
   const mode: CostMode = wanted === 'limits' && limits.length > 0 ? 'limits' : 'vswr';
-  const current = useMemo(() => {
-    if (!validBand) return NaN;
-    const ladder = {
-      z0: design.z0,
-      frequency: design.frequency,
-      load: design.load,
-      elements: design.elements,
-    };
-    return mode === 'limits'
-      ? limitCost(ladder, limits, frequencies, load)(design.elements)
-      : worstVswr(design.elements, load, design.z0, dense);
-  }, [
-    dense,
-    validBand,
-    mode,
-    limits,
-    design.frequency,
-    design.elements,
-    design.load,
-    design.z0,
-    frequencies,
-    load,
-  ]);
+  // Use the same default Q and per-element overrides as the response plot.
+  const ladder = useMemo(() => designLadder(design, effectiveElements(design)), [design]);
+  const score = useMemo(
+    () =>
+      mode === 'limits'
+        ? limitCost(ladder, limits, frequencies, load)
+        : (elements: typeof ladder.elements) => worstVswr(elements, load, ladder.z0, dense),
+    [mode, ladder, limits, frequencies, load, dense],
+  );
+  const current = useMemo(
+    () => (validBand ? score(ladder.elements) : NaN),
+    [validBand, score, ladder],
+  );
   const floor = useMemo(() => feasibility(load, frequencies), [load, frequencies]);
 
   // Stop a running search when the panel goes away.
@@ -139,12 +132,7 @@ export function BandOptimizer() {
     setProgress({ done: 0, total: 0, best: current });
     const started = startOptimizer(
       {
-        ladder: {
-          z0: design.z0,
-          frequency: design.frequency,
-          load: design.load,
-          elements: design.elements,
-        },
+        ladder,
         frequencies,
         ...(mode === 'limits' ? { limits } : {}),
         ...(measured ? { loads: measuredPoints(design) ?? [] } : {}),
@@ -156,15 +144,28 @@ export function BandOptimizer() {
     started.result
       .then((raw: OptimizeResult) => {
         track('job', 'optimize', 'done');
-        // The VSWR re-measured on the dense grid, the number the other band tools print.
-        const result: OptimizeResult =
-          mode === 'vswr'
-            ? {
-                ...raw,
-                before: worstVswr(design.elements, load, design.z0, dense),
-                after: worstVswr(raw.elements, load, design.z0, dense),
-              }
-            : raw;
+        // A result computed for an older network must never overwrite later edits.
+        if (useDesignStore.getState().design !== design) {
+          setError('The design changed during optimization. Run again to use the new values.');
+          return;
+        }
+        // Transfer only the tuned values. Persisting the worker's effective Q would
+        // silently turn inherited defaults into permanent per-element overrides.
+        const elements = design.elements.map((el, i) => {
+          const candidate = raw.elements[i];
+          const value = candidate ? primaryValueOf(candidate) : null;
+          return value === null ? el : withPrimaryValue(el, value);
+        });
+        const result = {
+          before: current,
+          after: score(effectiveElements({ ...design, elements })),
+        };
+        if (mode === 'limits' && result.after >= OPTIMIZE_FAIL) {
+          setError(
+            'Cannot verify all limits. Check data coverage and the Response view for breaches.',
+          );
+          return;
+        }
         const improved = result.after < result.before;
         if (improved) {
           // One step named by its message, with the inline Undo: it replaces every value.
@@ -172,7 +173,7 @@ export function BandOptimizer() {
             `Optimized over ${fmtFrequency(start)} to ${fmtFrequency(stop)}: ${mode === 'limits' ? 'worst limit violation' : 'worst VSWR'} ${fmtNum(result.before, 3)} to ${fmtNum(result.after, 3)}`,
             (d) => ({
               ...d,
-              elements: d.elements.map((el, i) => ({ ...el, ...result.elements[i] })),
+              elements,
               sweep: { ...d.sweep, enabled: true },
             }),
             { undo: true },
@@ -272,9 +273,16 @@ export function BandOptimizer() {
       )}
       {validBand && mode === 'limits' && (
         <div className="row">
-          Worst violation now <span className="mono">{fmtNum(current, 3)}</span>; 0 means every area
-          is respected. One unit is 1 dB, 0.1 of VSWR, a tenth of Z0, 10° or 1 ns, so mixed areas
-          weigh against each other.
+          {current >= OPTIMIZE_FAIL ? (
+            <span className="warn-text">
+              Limits unverifiable or exceeded. Check coverage and breaches in Response.
+            </span>
+          ) : (
+            <>
+              Worst violation now <span className="mono">{fmtNum(current, 3)}</span>. Zero means all
+              sampled limits pass. One unit is 1 dB, 0.1 of VSWR, a tenth of Z0, 10° or 1 ns.
+            </>
+          )}
         </div>
       )}
       {validBand && mode === 'vswr' && (
