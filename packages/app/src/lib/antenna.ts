@@ -122,3 +122,6 @@ export function applyStock(d: Design, raw: OptimizeResult) {
     };
   });
 }
+
+export const EXAMPLE_L = '1 1.2 1.5 1.8 2 2.2 2.4 2.7 3.3 3.9 4.7 5.6 6.8 8.2 10';
+export const EXAMPLE_C = '0.3 0.4 0.5 0.6 0.7 0.8 0.9 1 1.2 1.5 1.8 2.2 2.7 3.3';

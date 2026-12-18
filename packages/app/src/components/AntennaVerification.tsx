@@ -1,0 +1,563 @@
+import { useMemo, useState, useEffect, useRef, type ReactNode } from 'react';
+import {
+  activeLoads,
+  partKey,
+  type LibraryPart,
+  type AntennaCondition,
+  type BenchRequest,
+} from '@smithonline/core';
+import { useDesignStore } from '../store/useDesignStore';
+import { usePartLibrary } from '../store/usePartLibrary';
+import { type Design } from '../lib/design';
+import { ANTENNA_COLORS, antennaNetwork, EXAMPLE_L, EXAMPLE_C } from '../lib/antenna';
+import {
+  asFitted,
+  benchRequest,
+  compareBoard,
+  nominalSwap,
+  partText,
+  resolveFitted,
+  slotName,
+  unit,
+  valueText,
+  type Inventory,
+} from '../lib/antennaBench';
+import { bandName, problem, type BandReport } from '../lib/antennaWorkflow';
+import { fmtFrequency, fmtNum } from '../lib/format';
+import type { BenchReply } from '../workers/antennaBench.worker';
+import { AntennaPlot, type ColoredTrace } from './AntennaPlot';
+import { Bill, Performance, Scores } from './AntennaResults';
+import { SwapSummary } from './AntennaSwap';
+import { Button } from './ui/Button';
+import './antenna-bench.css';
+
+interface Props {
+  design: Design;
+  reports: readonly BandReport[];
+  actions: ReactNode;
+}
+export function AntennaVerification(props: Props) {
+  const { design, reports, actions } = props;
+  const study = design.antennas!;
+  const builds = study.conditions.filter((c) => c.enabled && c.built);
+  const last = builds.at(-1);
+  const [selection, select] = useState<{ name: string; latest: string } | null>(null);
+  if (!last)
+    return (
+      <>
+        <div className="bench-wait">
+          <b>Waiting for a measured build</b>
+          <p>
+            Fit the parts and measure at the radio side of the network. Add the new S1P to compare
+            it with this prediction.
+          </p>
+          {actions}
+        </div>
+        <h3>Simulation only</h3>
+        {reports.length > 0 && <Scores reports={reports} goal={study.goal} />}
+        <Bill elements={design.elements} />
+        {reports.length > 0 && <Performance reports={reports} study={study} />}
+      </>
+    );
+  const build =
+    (selection?.latest === last.name && builds.find((c) => c.name === selection.name)) || last;
+  return (
+    <>
+      <div className="antenna-line bench-heading">
+        <h3>Measured build</h3>
+        <span>{builds.length} loaded</span>
+      </div>
+      <label className="aw-choice">
+        <select
+          aria-label="Measured build"
+          value={build.name}
+          onChange={(e) => select({ latest: last.name, name: e.target.value })}
+        >
+          {builds.map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <Bench key={build.name} {...props} build={build} />
+    </>
+  );
+}
+
+interface Job {
+  design: Design;
+  request: BenchRequest;
+}
+function useSwapJob(design: Design) {
+  const [job, submit] = useState<Job | null>(null);
+  const [response, setResponse] = useState<{ job: Job; reply: BenchReply } | null>(null);
+  const current = job?.design === design ? job : null;
+  useEffect(() => {
+    if (!current) return;
+    let live = true;
+    let worker: Worker | undefined;
+    const finish = (reply: BenchReply) => {
+      worker?.terminate();
+      if (live) setResponse({ job: current, reply });
+    };
+    try {
+      worker = new Worker(new URL('../workers/antennaBench.worker.ts', import.meta.url), {
+        type: 'module',
+      });
+      worker.onmessage = ({ data }: MessageEvent<BenchReply>) => finish(data);
+      worker.onerror = () =>
+        finish({ error: 'Swap search failed to load. Refresh and try again.' });
+      worker.postMessage(current.request);
+    } catch (e) {
+      queueMicrotask(() => finish({ error: problem(e) }));
+    }
+    return () => {
+      live = false;
+      worker?.terminate();
+    };
+  }, [current]);
+  const reply = response?.job === current ? response.reply : null;
+  return { submit, current, reply, pending: !!current && !reply };
+}
+
+function Bench({ design, reports, actions, build }: Props & { build: AntennaCondition }) {
+  const study = design.antennas!;
+  const bands = study.bands!;
+  const primary = activeLoads(study.conditions)[0]!;
+  const [index, setIndex] = useState(() =>
+    Math.max(
+      0,
+      reports.findIndex((r) => r.traces.some((t) => t.built && t.name === build.name)),
+    ),
+  );
+  const bandIndex = bands[index] ? index : 0;
+  const band = bands[bandIndex]!;
+  const report = reports[bandIndex];
+  const [fields, setFields] = useState<Record<number, string>>({});
+  const [fixed, setFixed] = useState<number[]>([]);
+  const [inventory, setInventory] = useState<Inventory>(() => ({
+    source:
+      design.antennaInventory?.source === 'library' ||
+      (!design.antennaInventory && design.elements.some((el) => el.kind === 'part'))
+        ? 'library'
+        : 'values',
+    filter: design.antennaInventory?.filter ?? '',
+    inductors: design.antennaInventory?.inductors ?? EXAMPLE_L,
+    capacitors: design.antennaInventory?.capacitors ?? EXAMPLE_C,
+  }));
+  const [confirmed, confirm] = useState(false);
+  const [models, setModels] = useState<Record<number, LibraryPart | undefined>>({});
+  const stock = usePartLibrary((s) => s.parts);
+  const [error, setError] = useState('');
+  const [which, choose] = useState<'one' | 'two'>('one');
+  const [plot, setPlot] = useState<'vswr' | 'power'>('vswr');
+  const { submit, current, reply, pending } = useSwapJob(design);
+  const result = reply && 'result' in reply ? reply.result : null;
+  const choice = result?.[which] ?? result?.one ?? result?.two;
+  const receipt = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (reply || error) receipt.current?.scrollIntoView?.({ block: 'start' });
+  }, [reply, error]);
+  const base = useMemo(() => resolveFitted(design, build), [design, build]);
+  const model = useMemo(() => {
+    try {
+      const parts = asFitted(base, fields, models);
+      const network = antennaNetwork({ ...design, elements: parts });
+      const comparison = compareBoard(design, build, network, band);
+      return { parts, ...comparison };
+    } catch (e) {
+      return { parts: undefined, values: undefined, prediction: undefined, error: problem(e) };
+    }
+  }, [design, build, base, fields, models, band]);
+  const measured = report?.traces.find((t) => t.built && t.name === build.name);
+  const allCovered =
+    reports.length === bands.length &&
+    reports.every((r) => r.traces.some((t) => t.built && t.name === build.name));
+  const values = model.values;
+  const details: ColoredTrace[] = [];
+  if (report) {
+    for (const t of report.traces) {
+      if (
+        !t.built &&
+        !t.reference &&
+        (t.name === 'Network' || t.name === primary.name) &&
+        model.prediction
+      ) {
+        details.push({ ...model.prediction, name: 'Model', color: t.color });
+      } else details.push(t);
+    }
+  }
+  if (choice?.traces[bandIndex])
+    details.push({ ...choice.traces[bandIndex]!, name: 'Next test', color: '#1b9d70' });
+  function invalidate() {
+    submit(null);
+    setError('');
+    choose('one');
+  }
+  function find() {
+    if (!confirmed || !allCovered || !model.parts || pending) return;
+    try {
+      invalidate();
+      const parts = model.parts;
+      const library = usePartLibrary.getState().parts.map((record) => record.part);
+      const request = benchRequest(design, build, parts, fixed, inventory, library);
+      const conditions = study.conditions.map((c) => (c === build ? { ...c, fitted: parts } : c));
+      useDesignStore
+        .getState()
+        .step(
+          'Recorded fitted parts for this build',
+          (d) => ({ ...d, antennaInventory: inventory, antennas: { ...study, conditions } }),
+          { undo: true },
+        );
+      const saved = useDesignStore.getState().design;
+      if (saved.antennas?.conditions !== conditions)
+        throw new Error('Unable to save the fitted parts.');
+      submit({ design: saved, request });
+      setModels({});
+      setFields({});
+      confirm(false);
+      setPlot('vswr');
+    } catch (e) {
+      setError(problem(e));
+    }
+  }
+  function copy() {
+    if (!choice || !model.parts || design !== useDesignStore.getState().design) return;
+    try {
+      const parts = nominalSwap(model.parts, choice);
+      if (
+        parts.length !== design.elements.length ||
+        design.elements.some(
+          (el, i) =>
+            el.id !== parts[i]?.id ||
+            (el.fixedForOptimization && partText(el) !== partText(parts[i]!)),
+        )
+      )
+        throw new Error(
+          'The schematic or fixed values have changed. Keep this as a bench suggestion.',
+        );
+      for (const [i, el] of design.elements.entries()) {
+        if (el.fixedForOptimization) parts[i] = el;
+      }
+      useDesignStore
+        .getState()
+        .step(
+          'Copied bench values to the original load model',
+          (d) => ({ ...d, elements: parts }),
+          { undo: true },
+        );
+      setFields({});
+      submit(null);
+      confirm(false);
+    } catch (e) {
+      setError(problem(e));
+    }
+  }
+  const f = values?.frequency;
+  const delta = values ? values.measured - values.atMeasuredPeak : 0;
+  const color = ANTENNA_COLORS[study.conditions.indexOf(build)]!;
+  return (
+    <>
+      {bands.length > 1 && (
+        <label className="aw-choice">
+          Inspect band
+          <select value={bandIndex} onChange={(e) => setIndex(+e.target.value)}>
+            {bands.map((b, i) => (
+              <option value={i} key={b.start}>
+                {bandName(b)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {measured && values && f !== undefined ? (
+        <div className="bench-reading" role="status">
+          <div className="antenna-line">
+            <b>
+              <span className="antenna-dot" style={{ background: color }} /> Worst VSWR
+            </b>
+            <span>{fmtFrequency(f)}</span>
+          </div>
+          <div className="bench-numbers">
+            <div>
+              Measured<strong>{fmtNum(values.measured, 3)}</strong>
+            </div>
+            <div>
+              Model here<strong>{fmtNum(values.atMeasuredPeak, 3)}</strong>
+            </div>
+            <div>
+              Difference
+              <strong>
+                {delta > 0 ? '+' : ''}
+                {fmtNum(delta, 3)}
+              </strong>
+            </div>
+          </div>
+          <div className="antenna-line">
+            <span>Model peak in band</span>
+            <b>{fmtNum(values.predicted, 3)}</b>
+          </div>
+          <div className="antenna-line">
+            <span title="Largest distance between measured and predicted complex reflection coefficients at the same frequency">
+              Peak |ΔΓ|
+            </span>
+            <b>
+              {fmtNum(values.maxError, 3)} · {fmtFrequency(values.errorFrequency)}
+            </b>
+          </div>
+          <small>
+            Model uses {primary.name} and {build.fitted ? 'the fitted values' : 'the values below'}.
+            Compare at the same plane and in the same enclosure.
+          </small>
+        </div>
+      ) : (
+        <p className="aw-warning" role="alert">
+          {model.error ?? 'This scan cannot be compared in the selected band.'}
+        </p>
+      )}
+      <div ref={receipt} className="bench-receipt">
+        {result && current && (
+          <SwapSummary
+            design={design}
+            req={current.request}
+            result={result}
+            choice={choice}
+            onChoice={choose}
+            onApply={copy}
+          />
+        )}
+        {reply && 'error' in reply && (
+          <p role="alert" className="aw-warning">
+            {reply.error}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="aw-warning">
+            {error}
+          </p>
+        )}
+      </div>
+      {!result ? (
+        <form
+          className="bench-fit"
+          onSubmit={(e) => {
+            e.preventDefault();
+            find();
+          }}
+          onChange={invalidate}
+        >
+          <h3>What did you fit?</h3>
+          <p className="aw-note">
+            {build.fitted ? 'Saved parts for this scan.' : 'Starts with the schematic values.'}{' '}
+            Check the order from radio to antenna. Hold any position to keep its value.
+          </p>
+          {base
+            .map((el, i) => ({ el, i }))
+            .reverse()
+            .map(({ el, i }) => {
+              const name = slotName(el, i);
+              const numeric = el.kind === 'L' || el.kind === 'C';
+              const kind = el.kind === 'part' ? el.part.type : el.kind;
+              const available = stock.filter((s) => s.part.data && s.part.type === kind);
+              const selected = models[i];
+              return (
+                <div className="bench-row" key={i}>
+                  <label>
+                    {name}
+                    {numeric && !selected && el.package && <small>{el.package} · typical</small>}
+                  </label>
+                  {selected ? (
+                    <b>{selected.partNumber}</b>
+                  ) : numeric ? (
+                    <label className="bench-value">
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        aria-label={'Fitted ' + name + ' in ' + unit(el)}
+                        value={fields[i] ?? valueText(el)}
+                        onChange={(e) => {
+                          confirm(false);
+                          setFields({ ...fields, [i]: e.target.value });
+                        }}
+                      />
+                      {unit(el)}
+                    </label>
+                  ) : (
+                    <b>{partText(el)}</b>
+                  )}
+                  {numeric || el.kind === 'part' ? (
+                    <label className="bench-lock">
+                      <input
+                        type="checkbox"
+                        aria-label={'Hold ' + name}
+                        checked={!!el.fixedForOptimization || fixed.includes(i)}
+                        disabled={!!el.fixedForOptimization}
+                        onChange={(e) =>
+                          setFixed(e.target.checked ? [...fixed, i] : fixed.filter((j) => i !== j))
+                        }
+                      />
+                      Hold
+                    </label>
+                  ) : (
+                    <small>Fixed</small>
+                  )}
+                  {(available.length > 0 || selected) && (numeric || el.kind === 'part') && (
+                    <label className="aw-choice bench-model">
+                      <select
+                        aria-label={'Fitted model for ' + name}
+                        value={selected ? partKey(selected) : ''}
+                        onChange={(e) => {
+                          const part = available.find((s) => s.key === e.target.value)?.part;
+                          setModels({ ...models, [i]: part });
+                          if (part) setInventory({ ...inventory, source: 'library' });
+                          confirm(false);
+                        }}
+                      >
+                        <option value="">
+                          {numeric ? 'Use value above' : 'Saved · ' + partText(el)}
+                        </option>
+                        {available.map((s) => (
+                          <option key={s.key} value={s.key}>
+                            {s.part.manufacturer} {s.part.partNumber} · S2P
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              );
+            })}
+          <details className="bench-stock">
+            <summary>
+              {inventory.source === 'library' ? 'S2P library' : 'Available L and C values'} · edit
+            </summary>
+            <label className="aw-choice">
+              Replacement source
+              <select
+                value={inventory.source}
+                onChange={(e) =>
+                  setInventory({
+                    ...inventory,
+                    source: e.target.value === 'library' ? 'library' : 'values',
+                  })
+                }
+              >
+                <option value="values">Value lists</option>
+                <option value="library">S2P part library</option>
+              </select>
+            </label>
+            {inventory.source === 'library' ? (
+              <>
+                <Button size="sm" onClick={() => usePartLibrary.getState().setOpen(true)}>
+                  Import or manage S2P
+                </Button>
+                <label className="aw-choice">
+                  Manufacturer or part number
+                  <input
+                    value={inventory.filter}
+                    onChange={(e) => setInventory({ ...inventory, filter: e.target.value })}
+                  />
+                </label>
+                <p>Check footprint and fixture. S2P replaces a generic package.</p>
+              </>
+            ) : (
+              <>
+                <label className="aw-choice">
+                  L (nH)
+                  <textarea
+                    aria-label="Swap L in nH"
+                    rows={2}
+                    value={inventory.inductors}
+                    onChange={(e) => setInventory({ ...inventory, inductors: e.target.value })}
+                  />
+                </label>
+                <label className="aw-choice">
+                  C (pF)
+                  <textarea
+                    aria-label="Swap C in pF"
+                    rows={2}
+                    value={inventory.capacitors}
+                    onChange={(e) => setInventory({ ...inventory, capacitors: e.target.value })}
+                  />
+                </label>
+                <p>
+                  Use stocked values. The model keeps configured Q, package and board effects. S2P
+                  positions need library alternatives.
+                </p>
+              </>
+            )}
+          </details>
+          {!allCovered ? (
+            <p className="aw-warning">
+              Retuning needs one scan covering all selected bands. Check coverage and calibration.
+            </p>
+          ) : (
+            <>
+              <label className="bench-confirm">
+                <input
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(e) => confirm(e.target.checked)}
+                />
+                I confirm these parts and a radio-side measurement at the network input.
+              </label>
+              {pending ? (
+                <Button onClick={() => submit(null)}>Cancel search</Button>
+              ) : (
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={!confirmed || !model.parts || !values}
+                >
+                  Suggest component changes
+                </Button>
+              )}
+            </>
+          )}
+        </form>
+      ) : (
+        <Button
+          size="sm"
+          onClick={() => {
+            invalidate();
+            confirm(false);
+          }}
+        >
+          Edit fitted parts or stock
+        </Button>
+      )}
+      {report && (
+        <>
+          <div className="antenna-line">
+            <b>{plot === 'vswr' ? 'VSWR' : 'Antenna port power'}</b>
+            <button
+              className="antenna-reset"
+              type="button"
+              onClick={() => setPlot(plot === 'vswr' ? 'power' : 'vswr')}
+            >
+              {plot === 'vswr' ? 'Show port power' : 'Show VSWR'}
+            </button>
+          </div>
+          <AntennaPlot
+            key={band.start + '-' + band.stop}
+            traces={details}
+            goal={plot}
+            band={band}
+          />
+        </>
+      )}
+      {actions}
+      <details>
+        <summary>Original simulation</summary>
+        <Bill elements={design.elements} />
+        {reports.length > 0 && <Scores reports={reports} goal={study.goal} />}
+        <p>
+          Reoptimize uses the enabled bare loads. The swap search uses only the selected board and
+          its confirmed parts.
+        </p>
+      </details>
+    </>
+  );
+}

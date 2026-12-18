@@ -32,6 +32,7 @@ import { Button } from './ui/Button';
 
 import { Progress } from './ui/Progress';
 import { Bill, Performance, Scores, TraceList } from './AntennaResults';
+import { AntennaVerification } from './AntennaVerification';
 import { AntennaBands } from './AntennaBands';
 import { linkAntenna } from '../lib/antennaLink';
 import { openImportText } from '../lib/importDialog';
@@ -577,19 +578,18 @@ export function AntennaMatcher({
                   </Button>
                 </div>
               )}
-              {resultBands && <Scores reports={reports} goal={goal} />}
-              <Bill elements={design.elements} />
-              <div className="aw-actions">
-                <Button disabled={busy} onClick={() => go('search')}>
-                  Reoptimize
-                </Button>
-                {fileButton('Compare build S1P', true)}
-              </div>
-              {resultBands && <Performance reports={reports} study={study} />}
-              <p className="aw-note">
-                Measure at the radio side with parts fitted. Use the same enclosure and reference
-                plane. Builds stay out of the search.
-              </p>
+              <AntennaVerification
+                design={design}
+                reports={reports}
+                actions={
+                  <div className="aw-actions">
+                    <Button disabled={busy} onClick={() => go('search')}>
+                      Reoptimize
+                    </Button>
+                    {fileButton('Compare build S1P', !conditions.some((c) => c.built && c.enabled))}
+                  </div>
+                }
+              />
               {conditions.some((c) => c.built) && (
                 <details className="aw-result-list">
                   <summary>
@@ -597,12 +597,6 @@ export function AntennaMatcher({
                   </summary>
                   <TraceList study={study} built busy={busy} onChange={changeStudy} />
                 </details>
-              )}
-              {conditions.some((c) => c.built) && (
-                <p>
-                  To retune after an enclosure change, measure the bare antenna in that enclosure.
-                  Use it as the load on the Bands step.
-                </p>
               )}
             </>
           )}

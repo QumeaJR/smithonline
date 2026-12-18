@@ -1,0 +1,359 @@
+/** Radio-side observations and conditional component changes for a populated board. */
+import { throughAbcd, transmissionS21 } from './abcd.js';
+import { cabs, cadd, csub, cmul, cdiv, complex, type Complex } from './complex.js';
+import { zToGamma, vswr } from './conversions.js';
+import { ladderAbcd, type Element } from './elements.js';
+import {
+  antennaGrid,
+  antennaZAt,
+  assessAntennas,
+  type AntennaBand,
+  type AntennaCondition,
+  type AntennaGoal,
+  type AntennaFrame,
+  type AntennaStudy,
+  type AntennaTrace,
+} from './antenna.js';
+import type { AntennaStock } from './antennaStock.js';
+import { inPartRange, partKey } from './parts.js';
+
+function sourceGamma(z: Complex, r: number, x: number) {
+  return zToGamma(complex(z.re, z.im + x), r);
+}
+
+function observed(
+  build: AntennaCondition,
+  bands: readonly AntennaBand[],
+  sourceX: number,
+  goal: AntennaGoal = 'vswr',
+): AntennaStudy {
+  if (!build.built) throw new Error('Select a populated board measurement.');
+  return { conditions: [{ ...build, enabled: true, built: false }], bands, goal, sourceX };
+}
+
+/** Both wave residuals and the VSWR difference use the same frequency and
+ * source. Include the native points of BOTH traces on an irregular sweep.
+ * Never compare a difference of independent VSWR maxima as a point error. */
+export function compareAntennaBuild(
+  load: AntennaCondition,
+  build: AntennaCondition,
+  network: readonly Element[],
+  band: AntennaBand,
+  r: number,
+  x = 0,
+) {
+  if (load.built) throw new Error('Prediction requires a bare antenna.');
+  const grid = antennaGrid(
+    { goal: 'vswr', conditions: [{ ...load, enabled: true }], bands: [band] },
+    true,
+  );
+  const radio = antennaGrid(observed(build, [band], x), true);
+  const frequencies = new Set([...grid, ...radio].map((p) => p.frequency));
+  let measured = 0,
+    predicted = 0,
+    frequency = 0,
+    atMeasuredPeak = 0,
+    maxError = -1,
+    errorFrequency = 0;
+  for (const f of frequencies) {
+    const actual = sourceGamma(antennaZAt(build, f), r, x);
+    const expected = sourceGamma(throughAbcd(ladderAbcd(network, f), antennaZAt(load, f)), r, x);
+    const gm = cabs(actual),
+      gp = cabs(expected);
+    if (!(gm < 1 && gp <= 1 + 1e-9 && r > 0 && Number.isFinite(r)))
+      throw new Error('Check source, calibration and part coverage.');
+    const m = vswr(gm),
+      p = vswr(Math.min(1, gp));
+    if (m > measured || (m === measured && f < frequency)) {
+      measured = m;
+      frequency = f;
+      atMeasuredPeak = p;
+    }
+    predicted = Math.max(predicted, p);
+    const error = cabs(csub(actual, expected));
+    if (error > maxError) {
+      maxError = error;
+      errorFrequency = f;
+    }
+  }
+  return { measured, predicted, frequency, atMeasuredPeak, maxError, errorFrequency };
+}
+
+/** Solve Zin=(A Zant+B)/(C Zant+D). The file reference belongs to the
+ * instrument. The radio source reactance is never removed as a physical part.
+ * Sensitivity is |dΓant/dΓin| in the same real file reference at both ports. */
+export function recoverAntennaAt(
+  network: readonly Element[],
+  input: Complex,
+  f: number,
+  reference: number,
+) {
+  const m = ladderAbcd(network, f);
+  const a = m.a,
+    b = m.b,
+    c = m.c,
+    d = m.d;
+  const den = csub(a, cmul(c, input)),
+    num = csub(cmul(d, input), b);
+  const ad = cmul(a, d),
+    bc = cmul(b, c),
+    det = cabs(csub(ad, bc));
+  const ref = complex(reference);
+  const scale = cabs(cadd(num, cmul(ref, den)));
+  const sensitivity = det * (cabs(cadd(input, ref)) / scale) ** 2;
+  const fail = (why: string) =>
+    new Error(
+      why +
+        ' at ' +
+        Number((f / 1e6).toPrecision(8)) +
+        ' MHz. Check fitted parts and the VNA plane, or measure the bare antenna.',
+    );
+  if (!(
+    reference > 0 &&
+    Number.isFinite(reference) &&
+    input.re > 0 &&
+    Number.isFinite(cabs(input))
+  ))
+    throw fail('Invalid measured input');
+  // Do not infer a load from an isolated, near-singular or highly attenuating fixture.
+  // A 0.01 error in S11 with 100x amplification can span the entire unit radius.
+  if (
+    m.isolated ||
+    !(
+      det > 128 * Number.EPSILON * (cabs(ad) + cabs(bc)) &&
+      cabs(den) > 0 &&
+      sensitivity > 0 &&
+      sensitivity < 100
+    )
+  )
+    throw fail('Unstable network removal');
+  const z = cdiv(num, den);
+  if (!(z.re > 0 && Number.isFinite(cabs(z)) && cabs(zToGamma(z, reference)) < 1))
+    throw fail('Recovered load is non-passive');
+  const gamma = zToGamma(input, reference);
+  const roundTrip = zToGamma(throughAbcd(m, z), reference);
+  if (!(cabs(csub(gamma, roundTrip)) < 1e-8)) throw fail('Network reconstruction failed');
+  if (!(transmissionS21(m, z, reference).mag ** 2 <= 1 - cabs(gamma) ** 2 + 1e-8))
+    throw fail('Fitted model implies gain');
+  return { z, sensitivity };
+}
+
+export interface BenchRequest {
+  readonly build: AntennaCondition;
+  readonly bands: readonly AntennaBand[];
+  /** Resolved as fitted, including package, Q and board effects. */
+  readonly network: readonly Element[];
+  readonly z0: number;
+  readonly sourceX: number;
+  readonly goal: AntennaGoal;
+  readonly stock: AntennaStock;
+  readonly indices: readonly number[];
+  readonly marker: number;
+}
+export interface BenchChange {
+  index: number;
+  replacement: Element;
+}
+export interface BenchScore {
+  vswr: number;
+  frequency: number;
+  power: number;
+}
+export interface BenchChoice extends BenchScore {
+  changes: BenchChange[];
+  traces: AntennaTrace[];
+}
+export interface BenchResult {
+  before: BenchScore;
+  one?: BenchChoice;
+  two?: BenchChoice;
+  marker: number;
+  load: Complex;
+  sensitivity: number;
+  tested: number;
+  rejected: number;
+  pairsSkipped: boolean;
+}
+
+function alternatives(el: Element, stock: AntennaStock, lo: number, hi: number): Element[] {
+  if (el.kind !== 'L' && el.kind !== 'C' && el.kind !== 'part') return [];
+  if (stock.kind === 'values') {
+    if (el.kind === 'part') return [];
+    return [...new Set(stock[el.kind])]
+      .filter(
+        (v) =>
+          v > 0 && Number.isFinite(v) && Math.abs(v - el.value) > 1e-12 * Math.max(v, el.value),
+      )
+      .map((value) => ({ ...el, value }));
+  }
+  const type = el.kind === 'part' ? el.part.type : el.kind;
+  return stock.parts
+    .filter(
+      (p) =>
+        p.type === type &&
+        p.data &&
+        inPartRange(p.range, lo) &&
+        inPartRange(p.range, hi) &&
+        !(el.kind === 'part' && partKey(p) === partKey(el.part)),
+    )
+    .map((part) => ({
+      kind: 'part',
+      part,
+      orientation: el.orientation,
+      ...(el.board ? { board: el.board } : {}),
+    }));
+}
+
+function score(traces: readonly AntennaTrace[]): BenchScore {
+  const worst = traces.map((t) => t.worstMatch).reduce((a, b) => (a.vswr >= b.vswr ? a : b));
+  return {
+    vswr: worst.vswr,
+    frequency: worst.frequency,
+    power: Math.min(...traces.map((t) => t.leastPower.power)),
+  };
+}
+
+/** Evaluate the board's own measurement grid. Invert AFTER interpolating
+ * complex input S11, not by interpolating a second, guessed load sweep.
+ * Results are conditional on the unchanged antenna and the fitted model. */
+export function suggestAntennaSwaps(req: BenchRequest): BenchResult {
+  const { build, bands, sourceX, network, z0, stock, goal } = req;
+  const study = observed(build, bands, sourceX, goal);
+  const grid = antennaGrid(study, true);
+  const lo = grid[0]!.frequency,
+    hi = grid.at(-1)!.frequency;
+  let sensitivity = 0;
+  const recovered: AntennaFrame[] = grid.map(({ frequency, loads }) => {
+    const p = recoverAntennaAt(network, loads[0]!.z, frequency, build.z0);
+    sensitivity = Math.max(sensitivity, p.sensitivity);
+    return { frequency, loads: [{ condition: 0, z: p.z }] };
+  });
+  const marker = bands.some((b) => req.marker >= b.start && req.marker <= b.stop) ? req.marker : lo;
+  const load = recoverAntennaAt(network, antennaZAt(build, marker), marker, build.z0).z;
+  const options = [...new Set(req.indices)].flatMap((index) => {
+    const el = network[index];
+    if (!el || ('fixedForOptimization' in el && el.fixedForOptimization)) return [];
+    const variants = alternatives(el, stock, lo, hi);
+    return variants.length ? [{ index, variants }] : [];
+  });
+  if (!options.length)
+    throw new Error(
+      'No alternatives for the free positions. Check stock, part coverage and fixed values.',
+    );
+  const singles = options.reduce((n, o) => n + o.variants.length, 0);
+  const pairs =
+    options.reduce((n, o) => n + o.variants.length * (singles - o.variants.length), 0) / 2;
+  const budget = Math.min(25000, Math.floor(12e6 / grid.length));
+  if (singles > budget)
+    throw new Error('Narrow the stock lists or fix more positions to search these bands.');
+  const pairsSkipped = singles + pairs > budget;
+  const trial = network.slice();
+  const evaluate = () => {
+    const t = assessAntennas(trial, z0, study, recovered).worst;
+    // Input power accepted by a passive PCB bounds power at the antenna.
+    for (const p of t.points) {
+      if (!(p.power <= 1 - cabs(sourceGamma(p.input, z0, sourceX)) ** 2 + 1e-8))
+        throw new Error('The model implies gain. Check part data.');
+    }
+    return score([t]);
+  };
+  const before = evaluate();
+  // Direct measured input, with no second ladder, anchors the comparison.
+  const measured = assessAntennas([], z0, study, grid).worst.worstMatch;
+  before.vswr = measured.vswr;
+  before.frequency = measured.frequency;
+  const result: BenchResult = {
+    before,
+    marker,
+    load,
+    sensitivity,
+    pairsSkipped,
+    tested: 0,
+    rejected: 0,
+  };
+  const cost = (s: BenchScore) => (goal === 'power' ? 1 - s.power : s.vswr);
+  function check(changes: BenchChange[], key: 'one' | 'two') {
+    for (const c of changes) trial[c.index] = c.replacement;
+    result.tested++;
+    try {
+      const s = evaluate();
+      const incumbent = result[key] ?? result.one ?? before;
+      if (cost(s) < cost(incumbent) - 1e-10) {
+        result[key] = { ...s, changes, traces: [] };
+      }
+    } catch {
+      result.rejected++;
+    } finally {
+      for (const c of changes) trial[c.index] = network[c.index]!;
+    }
+  }
+  for (const { index, variants } of options) {
+    for (const replacement of variants) check([{ index, replacement }], 'one');
+  }
+  if (!pairsSkipped) {
+    for (const [i, a] of options.entries())
+      for (const b of options.slice(i + 1)) {
+        for (const first of a.variants)
+          for (const second of b.variants)
+            check(
+              [
+                { index: a.index, replacement: first },
+                { index: b.index, replacement: second },
+              ],
+              'two',
+            );
+      }
+  }
+  if (result.tested === result.rejected)
+    throw new Error('No physically valid replacements cover all selected bands.');
+  for (const choice of [result.one, result.two]) {
+    if (!choice) continue;
+    const changed = network.slice();
+    for (const c of choice.changes) changed[c.index] = c.replacement;
+    choice.traces = bands.map(
+      (b) =>
+        assessAntennas(
+          changed,
+          z0,
+          study,
+          recovered.filter((p) => p.frequency >= b.start && p.frequency <= b.stop),
+        ).worst,
+    );
+  }
+  return result;
+}
+
+/** Independent check only when both boards represent the same radiator and
+ * setup. Use the second scan to predict both the selected board and its swap.
+ * The difference between the observations is evidence, not an uncertainty bound. */
+export function checkAntennaSwap(
+  req: BenchRequest,
+  alternative: AntennaCondition,
+  otherNetwork: readonly Element[],
+  choice: BenchChoice,
+) {
+  const { bands, network, build, z0, sourceX } = req;
+  const a = observed(build, bands, sourceX),
+    b = observed(alternative, bands, sourceX);
+  const fs = new Set([...antennaGrid(a, true), ...antennaGrid(b, true)].map((p) => p.frequency));
+  const test = network.slice();
+  for (const change of choice.changes) test[change.index] = change.replacement;
+  let discrepancy = 0;
+  const recovered = Array.from(fs)
+    .sort((f, g) => f - g)
+    .map((f) => {
+      const { z } = recoverAntennaAt(otherNetwork, antennaZAt(alternative, f), f, alternative.z0);
+      const actual = sourceGamma(antennaZAt(build, f), z0, sourceX);
+      const fitted = sourceGamma(throughAbcd(ladderAbcd(network, f), z), z0, sourceX);
+      discrepancy = Math.max(discrepancy, cabs(csub(actual, fitted)));
+      return { frequency: f, loads: [{ condition: 0, z }] };
+    });
+  const predict = (els: readonly Element[]) => {
+    const t = assessAntennas(els, z0, b, recovered).worst;
+    for (const p of t.points)
+      if (!(p.power <= 1 - cabs(sourceGamma(p.input, z0, sourceX)) ** 2 + 1e-8))
+        throw new Error('Check part models for gain.');
+    return score([t]);
+  };
+  return { discrepancy, baseline: predict(network), swap: predict(test) };
+}

@@ -6,7 +6,7 @@ import {
   inPartRange,
   type AntennaBand,
 } from '@smithonline/core';
-import { PCB_TOPOLOGIES, pcbLadder, type PcbTopology } from '../lib/antenna';
+import { EXAMPLE_L, EXAMPLE_C, PCB_TOPOLOGIES, pcbLadder, type PcbTopology } from '../lib/antenna';
 import { usePartLibrary } from '../store/usePartLibrary';
 import { useDesignStore } from '../store/useDesignStore';
 import { type Design, optimizationIndices } from '../lib/design';
@@ -244,12 +244,8 @@ export function StockSearch({
     (i) => source === 'continuous' || ['L', 'C'].includes(design.elements[i]!.kind),
   );
   const [filter, setFilter] = useState(design.antennaInventory?.filter ?? '');
-  const [inductors, setL] = useState(
-    design.antennaInventory?.inductors ?? '1 1.2 1.5 1.8 2 2.2 2.4 2.7 3.3 3.9 4.7 5.6 6.8 8.2 10',
-  );
-  const [capacitors, setC] = useState(
-    design.antennaInventory?.capacitors ?? '0.3 0.4 0.5 0.6 0.7 0.8 0.9 1 1.2 1.5 1.8 2.2 2.7 3.3',
-  );
+  const [inductors, setL] = useState(design.antennaInventory?.inductors ?? EXAMPLE_L);
+  const [capacitors, setC] = useState(design.antennaInventory?.capacitors ?? EXAMPLE_C);
   const [error, setError] = useState('');
   const parts = records
     .map((r) => r.part)

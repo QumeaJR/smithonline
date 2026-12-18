@@ -131,7 +131,10 @@ function antennaStudyOf(value: unknown): AntennaStudy | null {
       if (!p || !positive(p.frequency) || !gamma) return null;
       points.push({ frequency: p.frequency, gamma });
     }
+    const fitted = raw.fitted === undefined ? undefined : elementsOf(raw.fitted);
+    if (raw.fitted !== undefined && (!raw.built || !fitted?.length)) return null;
     const condition = {
+      ...(fitted ? { fitted } : {}),
       name: raw.name,
       z0: raw.z0,
       enabled: raw.enabled,
@@ -640,7 +643,13 @@ export function elementsOf(raw: unknown): Element[] | null {
   return raw.map((el: Element) =>
     el.kind === 'part'
       ? ({
-          ...pick(el as unknown as Record<string, unknown>, ['id', 'color', 'note', 'locked']),
+          ...pick(el as unknown as Record<string, unknown>, [
+            'id',
+            'color',
+            'note',
+            'locked',
+            'fixedForOptimization',
+          ]),
           kind: 'part',
           orientation: el.orientation,
           part: libraryPartOf(el.part),

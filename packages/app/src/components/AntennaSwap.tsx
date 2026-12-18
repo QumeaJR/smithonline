@@ -1,0 +1,194 @@
+import { useMemo } from 'react';
+import {
+  checkAntennaSwap,
+  type AntennaCondition,
+  type BenchRequest,
+  type BenchChoice,
+  type BenchResult,
+  type BenchScore,
+} from '@smithonline/core';
+import { type Design } from '../lib/design';
+import { antennaNetwork, percent } from '../lib/antenna';
+import { resolveFitted, slotName, partText } from '../lib/antennaBench';
+import { fmtComplex, fmtFrequency, fmtNum } from '../lib/format';
+import { problem } from '../lib/antennaWorkflow';
+import { Button } from './ui/Button';
+
+export function SwapSummary({
+  design,
+  req,
+  result,
+  choice,
+  onChoice,
+  onApply,
+}: {
+  design: Design;
+  req: BenchRequest;
+  result: BenchResult;
+  choice: BenchChoice | undefined;
+  onChoice: (id: 'one' | 'two') => void;
+  onApply: () => void;
+}) {
+  const power = req.goal === 'power';
+  const metric = (s: BenchScore) => (power ? percent(s.power) : fmtNum(s.vswr, 3));
+  const others = design.antennas!.conditions.filter(
+    (c) => c.enabled && c.built && c.fitted && c.name !== req.build.name,
+  );
+  return (
+    <section className="bench-swap">
+      <div className="antenna-line">
+        <b>Next bench test</b>
+        <small>{result.tested - result.rejected} valid alternatives</small>
+      </div>
+      {result.one && result.two && (
+        <div className="bench-switch">
+          <Button size="sm" pressed={choice === result.one} onClick={() => onChoice('one')}>
+            One swap · {metric(result.one)}
+          </Button>
+          <Button size="sm" pressed={choice === result.two} onClick={() => onChoice('two')}>
+            Two swaps · {metric(result.two)}
+          </Button>
+        </div>
+      )}
+      {choice ? (
+        <>
+          <ul className="bench-changes">
+            {req.network
+              .map((el, i) => ({ el, i }))
+              .reverse()
+              .map(({ el, i }) => {
+                const change = choice.changes.find((c) => c.index === i);
+                return (
+                  <li key={i} className={change ? 'replace' : 'keep'}>
+                    <span>{slotName(el, i)}</span>
+                    <b>
+                      {change ? (
+                        <>
+                          {partText(el)} → {partText(change.replacement)}
+                        </>
+                      ) : (
+                        'Keep ' + partText(el)
+                      )}
+                    </b>
+                  </li>
+                );
+              })}
+          </ul>
+          <div className="bench-score">
+            <span>{power ? 'Est. minimum port power' : 'Worst VSWR · measured → estimate'}</span>
+            <strong>
+              {metric(result.before)} → {metric(choice)}
+            </strong>
+          </div>
+          <p className="aw-note">
+            {power
+              ? 'Estimated worst VSWR ' + fmtNum(choice.vswr, 3)
+              : 'Estimated minimum port power ' +
+                percent(result.before.power) +
+                ' → ' +
+                percent(choice.power)}
+            . Peak VSWR at {fmtFrequency(choice.frequency)}.
+          </p>
+          {choice.power < result.before.power - 1e-6 && (
+            <p className="aw-warning">This swap lowers the estimated power floor.</p>
+          )}
+          {others.map((c) => (
+            <CrossCheck
+              key={c.name}
+              other={c}
+              design={design}
+              req={req}
+              choice={choice}
+              before={result.before}
+            />
+          ))}
+          {!others.length && (
+            <p className="aw-note">
+              Estimate from one build. Confirm the fitted parts of another scan to cross-check it.
+              Remeasure before accepting the change.
+            </p>
+          )}
+          <Button size="sm" onClick={onApply}>
+            Copy values to schematic
+          </Button>
+          <small>Only the parts change. The schematic still uses the original bare load.</small>
+        </>
+      ) : (
+        <p role="status">
+          Keep the fitted values. No tested swap improves{' '}
+          {power ? 'minimum port power' : 'worst VSWR'} across the selected bands.
+        </p>
+      )}
+      {result.pairsSkipped && (
+        <p>Only single swaps checked. Narrow the stock lists to test pairs.</p>
+      )}
+      {result.rejected > 0 && <p>{result.rejected} alternatives failed model checks.</p>}
+      <div className="bench-inference">
+        <span>Estimated antenna at {fmtFrequency(result.marker)}</span>
+        <b>{fmtComplex(result.load)} Ω</b>
+      </div>
+      <small>
+        Inferred by removing the confirmed network from this scan. Maximum local Γ error
+        amplification {fmtNum(result.sensitivity, 2)}×. The estimate depends on the model and
+        calibration.
+      </small>
+    </section>
+  );
+}
+function CrossCheck({
+  other,
+  design,
+  req,
+  choice,
+  before,
+}: {
+  other: AntennaCondition;
+  design: Design;
+  req: BenchRequest;
+  choice: BenchChoice;
+  before: BenchScore;
+}) {
+  const check = useMemo(() => {
+    try {
+      const elements = resolveFitted(design, other);
+      return {
+        result: checkAntennaSwap(req, other, antennaNetwork({ ...design, elements }), choice),
+      };
+    } catch (e) {
+      return { error: problem(e) };
+    }
+  }, [design, other, req, choice]);
+  if (!check.result)
+    return (
+      <p className="aw-warning">
+        Cross-check unavailable for {other.name}. {check.error}
+      </p>
+    );
+  const { discrepancy, baseline, swap } = check.result;
+  const gamma = (vswr: number) => 1 - 2 / (1 + vswr);
+  const uncertain =
+    req.goal === 'power'
+      ? swap.power <= Math.max(baseline.power, before.power) ||
+        Math.abs(baseline.power - before.power) >= choice.power - before.power
+      : swap.vswr >= Math.min(baseline.vswr, before.vswr) ||
+        discrepancy >= gamma(before.vswr) - gamma(choice.vswr);
+  return (
+    <div className={uncertain ? 'aw-warning bench-cross' : 'bench-cross'} role="status">
+      <b>{uncertain ? 'Low confidence · test only' : 'Cross-check'}</b>
+      <div>
+        If both scans use the same antenna and setup, {other.name} predicts{' '}
+        {req.goal === 'power'
+          ? 'minimum port power ' + percent(baseline.power)
+          : 'worst VSWR ' + fmtNum(baseline.vswr, 2)}{' '}
+        for the current parts and{' '}
+        {req.goal === 'power' ? percent(swap.power) : fmtNum(swap.vswr, 2)} after the swap.
+      </div>
+      <div>
+        Peak |ΔΓ| {fmtNum(discrepancy, 3)}.{' '}
+        {uncertain
+          ? 'Check the plane and measure the bare antenna in its final housing.'
+          : 'Confirm on the VNA.'}
+      </div>
+    </div>
+  );
+}

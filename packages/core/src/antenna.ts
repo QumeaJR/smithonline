@@ -17,8 +17,10 @@ export interface AntennaCondition {
   readonly enabled: boolean;
   /** A full measurement retained for inspection. Only passive bands may be scored. */
   readonly raw?: boolean;
-  /** Completed boards are display-only observations at the radio port. */
+  /** Completed boards are radio-port observations, excluded from bare-load optimization. */
   readonly built?: boolean;
+  /** Nominal parts explicitly confirmed for a measured board. */
+  readonly fitted?: readonly Element[];
   /** Real reference of this S1P. Interpolate complex S11 in this reference before converting to Z. */
   readonly z0: number;
   readonly points: readonly AntennaSample[];

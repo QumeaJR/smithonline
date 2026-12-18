@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+import { usePartLibrary } from '../src/store/usePartLibrary';
+import { partKey, SYNTHETIC_PARTS, syntheticPart } from '@smithonline/core';
+import { complex, suggestAntennaSwaps, zToGamma, type BenchRequest } from '@smithonline/core';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { BandOptimizer } from '../src/components/BandOptimizer';
+import { linkAntenna } from '../src/lib/antennaLink';
+import { emptyDesign, identify } from '../src/lib/design';
+import { designFileText, designFromJsonFile, decodeDesign, encodeDesign } from '../src/lib/share';
+import { useDesignStore } from '../src/store/useDesignStore';
+
+const state = useDesignStore.getState;
+function design() {
+  function scan(name: string, built: boolean, delta: number) {
+    return {
+      name,
+      enabled: true,
+      z0: 50,
+      built,
+      points: [950e6, 1e9, 1050e6].map((frequency) => ({
+        frequency,
+        gamma: zToGamma(complex(50, 2 * Math.PI * frequency * delta * 1e-9), 50),
+      })),
+    };
+  }
+  const prior = {
+    ...scan('first.s1p', true, -5),
+    fitted: identify([{ kind: 'L', orientation: 'series', value: 7e-9 }]),
+  };
+  return linkAntenna(
+    {
+      ...emptyDesign(),
+      elements: identify([{ kind: 'L', orientation: 'series', value: 3e-9 }]),
+      antennaInventory: { source: 'values', filter: '', inductors: '2 4 6', capacitors: '' },
+    },
+    {
+      conditions: [scan('bare.s1p', false, -2), prior, scan('second.s1p', true, 2)],
+      goal: 'vswr',
+      bands: [{ start: 950e6, stop: 1050e6 }],
+    },
+  );
+}
+const suggest = () =>
+  screen.getByRole<HTMLButtonElement>('button', { name: 'Suggest component changes' });
+const confirm = () => fireEvent.click(screen.getByLabelText(/I confirm these parts/));
+const fitted = () => screen.getByLabelText<HTMLInputElement>('Fitted #1 Series L in nH');
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+it('selects the latest measurement and saves its actual parts without changing the circuit until copied', async () => {
+  vi.stubGlobal(
+    'Worker',
+    class {
+      onmessage?: (e: unknown) => void;
+      postMessage(data: BenchRequest) {
+        queueMicrotask(() => this.onmessage?.({ data: { result: suggestAntennaSwaps(data) } }));
+      }
+      terminate() {}
+    },
+  );
+  const d = design();
+  state().init(d);
+  render(<BandOptimizer />);
+  const select = screen.getByLabelText<HTMLSelectElement>('Measured build');
+  expect(select.value).toBe('second.s1p');
+  expect(screen.getByText('Peak |ΔΓ|')).toBeTruthy();
+  expect(suggest().disabled).toBe(true);
+  expect(fitted().value).toBe('3');
+  fireEvent.change(fitted(), { target: { value: '4' } });
+  confirm();
+  fireEvent.click(suggest());
+  await screen.findByText('Next bench test');
+  expect(screen.getByText('4 nH → 2 nH')).toBeTruthy();
+  expect(screen.getByText('Low confidence · test only')).toBeTruthy();
+  const saved = state().design;
+  expect(saved.elements).toEqual(d.elements);
+  expect(saved.antennas!.conditions[2]!.fitted).toMatchObject([{ value: 4e-9 }]);
+  expect(saved.antennas!.conditions[2]!.points).toEqual(d.antennas!.conditions[2]!.points);
+  const parsed = designFromJsonFile(designFileText(saved));
+  if (!('value' in parsed)) throw Error(parsed.problem);
+  expect(parsed.value.antennas!.conditions[2]!.fitted).toMatchObject([{ value: 4e-9 }]);
+  expect(decodeDesign(encodeDesign(saved))?.antennas).toBeUndefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Copy values to schematic' }));
+  expect(state().design.elements).toMatchObject([{ value: 2e-9 }]);
+  expect(state().design.load).toEqual(d.load);
+  expect(state().design.antennas).toEqual(saved.antennas);
+  expect(screen.queryByText('Next bench test')).toBeNull();
+  expect(fitted().value).toBe('4');
+  act(() => state().undo());
+  expect(state().design.elements).toEqual(d.elements);
+  fireEvent.change(select, { target: { value: 'first.s1p' } });
+  expect(fitted().value).toBe('7');
+  expect(suggest().disabled).toBe(true);
+});
+
+it('keeps held positions out of retuning and refuses partial multiband data', () => {
+  const d = design();
+  state().init(d);
+  render(<BandOptimizer />);
+  const initial = state().design;
+  fireEvent.click(screen.getByLabelText('Hold #1 Series L'));
+  confirm();
+  fireEvent.click(suggest());
+  expect(screen.getByText(/No free L or C/)).toBeTruthy();
+  expect(state().design).toBe(initial);
+  cleanup();
+  const study = d.antennas!;
+  const conditions = study.conditions.map((c) =>
+    c.name === 'second.s1p' ? { ...c, points: c.points.slice(0, 2) } : c,
+  );
+  state().init(
+    linkAntenna(d, {
+      ...study,
+      conditions,
+      bands: [
+        { start: 950e6, stop: 980e6 },
+        { start: 1010e6, stop: 1040e6 },
+      ],
+    }),
+  );
+  render(<BandOptimizer />);
+  expect(screen.getByText(/Retuning needs one scan/)).toBeTruthy();
+  expect(screen.queryByText('Suggest component changes')).toBeNull();
+});
+
+it('records a different fitted S2P and requests measured replacements for that component type', async () => {
+  const [first, second] = SYNTHETIC_PARTS.map(syntheticPart).filter((p) => p.type === 'L');
+  const parts = [first!, second!].map((part) => ({
+    key: partKey(part),
+    part,
+    fileName: part.partNumber,
+    added: 1,
+  }));
+  const saved = usePartLibrary.getState().parts;
+  usePartLibrary.setState({ parts });
+  const requests: BenchRequest[] = [];
+  vi.stubGlobal(
+    'Worker',
+    class {
+      postMessage(data: BenchRequest) {
+        requests.push(data);
+      }
+      terminate() {}
+    },
+  );
+  try {
+    state().init(design());
+    render(<BandOptimizer />);
+    confirm();
+    fireEvent.change(screen.getByLabelText('Fitted model for #1 Series L'), {
+      target: { value: partKey(second!) },
+    });
+    expect(suggest().disabled).toBe(true);
+    confirm();
+    fireEvent.click(suggest());
+    expect(requests[0]?.stock.kind).toBe('library');
+    expect(requests[0]?.network[0]).toMatchObject({
+      kind: 'part',
+      part: { partNumber: second!.partNumber },
+    });
+    const file = designFromJsonFile(designFileText(state().design));
+    if (!('value' in file)) throw Error(file.problem);
+    const el = file.value.antennas!.conditions[2]!.fitted![0]!;
+    expect(el.kind === 'part' && el.part.data).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel search' }));
+    expect(screen.queryByText('Next bench test')).toBeNull();
+  } finally {
+    cleanup();
+    usePartLibrary.setState({ parts: saved });
+  }
+});
