@@ -216,3 +216,138 @@ it('uses measured library alternatives and excludes duplicates, approximations a
     part: { partNumber: small!.partNumber },
   });
 });
+
+// The reactance after changing a series L depends only on the increment.
+// At the upper band edge the measured excess is +jω·2 nH.
+const series: BenchRequest = {
+  ...req,
+  build: scan('series', 50, (f) => complex(50, 2 * Math.PI * f * 2e-9)),
+  network: [{ kind: 'L', orientation: 'series', value: 4e-9 }],
+  stock: { kind: 'values', L: [2e-9], C: [] },
+  indices: [0],
+};
+const tol = { index: 0, unit: 'nH' as const, fitted: 1, replacement: 1 };
+
+it('counts ties at equal reactance magnitude and screens them out of the checked ranking', () => {
+  const out = suggestAntennaSwaps({ ...series, build: { ...series.build, tolerances: [tol] } });
+  expect(out.one!.vswr).toBeCloseTo(1, 6);
+  expect(out.one!.spread).toMatchObject({ cases: 9, improved: 7, tied: 2 });
+  expect(out.one!.spread!.high).toBeCloseTo(out.before.vswr, 10);
+  expect(out.checked).toEqual({});
+});
+
+it.each(['power', 'vswr'] as const)(
+  'bounds %s with independent old and new values and the same held part',
+  (goal) => {
+    const extra = {
+      kind: 'L',
+      orientation: 'series',
+      value: 5e-9,
+      fixedForOptimization: true,
+    } as const;
+    const out = suggestAntennaSwaps({
+      ...series,
+      goal,
+      indices: [0, 1],
+      network: [...series.network, extra],
+      build: {
+        ...series.build,
+        tolerances: [
+          { ...tol, fitted: 1.5, replacement: 1.5 },
+          { ...tol, index: 1, unit: '%', fitted: 10, replacement: 20 },
+        ],
+      },
+    });
+    const spread = out.one!.spread!;
+    expect(out.tested).toBe(1);
+    expect(spread).toMatchObject({ cases: 27, improved: 21, tied: 0 });
+    const x = 2 * Math.PI * band.stop * 3e-9;
+    const reflection = x / Math.hypot(100, x);
+    const worst = goal === 'vswr' ? (1 + reflection) / (1 - reflection) : 1 - reflection ** 2;
+    expect(goal === 'vswr' ? spread.high : spread.low).toBeCloseTo(worst, 10);
+    expect(spread.margin).toBeCloseTo(
+      goal === 'vswr' ? out.before.vswr - worst : worst - out.before.power,
+      10,
+    );
+    expect(out.checked).toEqual({});
+  },
+);
+
+it('can prefer a smaller nominal improvement while preserving both plotted choices', () => {
+  const out = suggestAntennaSwaps({
+    ...series,
+    network: [...series.network, { kind: 'L', orientation: 'series', value: 3e-9 }],
+    indices: [0, 1],
+    build: { ...series.build, tolerances: [tol] },
+  });
+  expect(out.one!.changes[0]!.index).toBe(0);
+  expect(out.checked!.one!.changes[0]!.index).toBe(1);
+  expect(out.checked!.one!.spread).toMatchObject({ cases: 3, improved: 3 });
+  expect(out.checked!.one!.traces).toHaveLength(1);
+  expect(out.one!.traces).toHaveLength(1);
+});
+
+it('checks every combination of two independent percentage changes on both bands', () => {
+  const out = suggestAntennaSwaps({
+    ...req,
+    bands: [
+      { start: band.start, stop: 970e6 },
+      { start: 1020e6, stop: band.stop },
+    ],
+    build: { ...req.build, tolerances: [0, 1].map((index) => ({ ...tol, index, unit: '%' })) },
+  });
+  expect(out.checked!.two!.spread).toMatchObject({ cases: 81, improved: 81 });
+  expect(out.checked!.two!.traces).toHaveLength(2);
+});
+
+it('rejects invalid limits, invalid replacement corners and excessive expansion', () => {
+  for (const rows of [
+    [tol, tol],
+    [{ ...tol, unit: 'pF' as const }],
+    [{ ...tol, index: 2 }],
+    [{ ...tol, replacement: NaN }],
+    [{ ...tol, fitted: 4 }],
+    [{ ...tol, fitted: -1 }],
+  ]) {
+    expect(() =>
+      suggestAntennaSwaps({ ...series, build: { ...series.build, tolerances: rows } }),
+    ).toThrow(/tolerance/i);
+  }
+  expect(() =>
+    suggestAntennaSwaps({
+      ...series,
+      build: { ...series.build, tolerances: [{ ...tol, replacement: 2 }] },
+    }),
+  ).toThrow(/physically valid/);
+  const network = Array.from({ length: 12 }, () => series.network[0]!);
+  expect(() =>
+    suggestAntennaSwaps({
+      ...series,
+      network,
+      build: { ...series.build, tolerances: network.map((_, index) => ({ ...tol, index })) },
+    }),
+  ).toThrow(/Too many cases/);
+});
+
+it('pairs each lossy case with its own delivered power and refuses a non-passive corner', () => {
+  const network: Element[] = [{ kind: 'L', orientation: 'series', value: 4e-9, q: 10 }];
+  const args = {
+    ...series,
+    network,
+    build: { ...series.build, tolerances: [{ ...tol, replacement: 0 }] },
+  };
+  const out = suggestAntennaSwaps({ ...args, goal: 'power' });
+  // At the band edge the old ESR is ωL/Q. Current flows through the
+  // recovered resistance and the new ESR in series.
+  const w = 2 * Math.PI * band.stop * 1e-9;
+  const gains = [3, 4, 5].map((l) => {
+    const r = 50 - (w * l) / 10;
+    const oldPower = (200 * r) / (100 ** 2 + (w * 2) ** 2);
+    const newPower = (200 * r) / ((50 + r + (w * 2) / 10) ** 2 + (w * (4 - l)) ** 2);
+    return newPower - oldPower;
+  });
+  expect(out.one!.spread!.margin).toBeCloseTo(Math.min(...gains), 10);
+  // The nominal 4 nH and low 3 nH cases still leave a positive resistance.
+  const build = { ...args.build, ...scan('low resistance', 50, () => complex(3, 0)) };
+  expect(() => suggestAntennaSwaps({ ...args, build })).toThrow(/non-passive/);
+});

@@ -12,6 +12,14 @@ export interface AntennaSample {
   readonly gamma: Complex;
 }
 
+/** Symmetric limits per fitted slot. Percentage limits scale with each nominal value. */
+export interface BenchTolerance {
+  readonly index: number;
+  readonly unit: 'pF' | 'nH' | '%';
+  readonly fitted: number;
+  readonly replacement: number;
+}
+
 export interface AntennaCondition {
   readonly name: string;
   readonly enabled: boolean;
@@ -21,6 +29,7 @@ export interface AntennaCondition {
   readonly built?: boolean;
   /** Nominal parts explicitly confirmed for a measured board. */
   readonly fitted?: readonly Element[];
+  readonly tolerances?: readonly BenchTolerance[];
   /** Real reference of this S1P. Interpolate complex S11 in this reference before converting to Z. */
   readonly z0: number;
   readonly points: readonly AntennaSample[];

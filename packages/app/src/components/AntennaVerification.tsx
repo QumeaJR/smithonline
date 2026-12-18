@@ -6,6 +6,8 @@ import {
   type AntennaCondition,
   type BenchRequest,
 } from '@smithonline/core';
+import { useLayout } from '../lib/layout';
+import { useShell } from '../store/useShell';
 import { useDesignStore } from '../store/useDesignStore';
 import { usePartLibrary } from '../store/usePartLibrary';
 import { type Design } from '../lib/design';
@@ -16,6 +18,7 @@ import {
   compareBoard,
   nominalSwap,
   partText,
+  readTolerances,
   resolveFitted,
   slotName,
   unit,
@@ -27,6 +30,7 @@ import { fmtFrequency, fmtNum } from '../lib/format';
 import type { BenchReply } from '../workers/antennaBench.worker';
 import { AntennaPlot, type ColoredTrace } from './AntennaPlot';
 import { Bill, Performance, Scores } from './AntennaResults';
+import { AntennaTolerances } from './AntennaTolerances';
 import { SwapSummary } from './AntennaSwap';
 import { Button } from './ui/Button';
 import './antenna-bench.css';
@@ -123,6 +127,7 @@ function useSwapJob(design: Design) {
 
 function Bench({ design, reports, actions, build }: Props & { build: AntennaCondition }) {
   const study = design.antennas!;
+  const phone = useLayout() === 'phone';
   const bands = study.bands!;
   const primary = activeLoads(study.conditions)[0]!;
   const [index, setIndex] = useState(() =>
@@ -154,7 +159,10 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
   const [plot, setPlot] = useState<'vswr' | 'power'>('vswr');
   const { submit, current, reply, pending } = useSwapJob(design);
   const result = reply && 'result' in reply ? reply.result : null;
-  const choice = result?.[which] ?? result?.one ?? result?.two;
+  const [nominal, setNominal] = useState(false);
+  const checked = result?.checked;
+  const picks = !nominal && (checked?.one || checked?.two) ? checked : result;
+  const choice = picks?.[which] ?? picks?.one ?? picks?.two;
   const receipt = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (reply || error) receipt.current?.scrollIntoView?.({ block: 'start' });
@@ -194,15 +202,18 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
     submit(null);
     setError('');
     choose('one');
+    setNominal(false);
   }
-  function find() {
+  function find(form: HTMLFormElement) {
     if (!confirmed || !allCovered || !model.parts || pending) return;
     try {
       invalidate();
       const parts = model.parts;
       const library = usePartLibrary.getState().parts.map((record) => record.part);
-      const request = benchRequest(design, build, parts, fixed, inventory, library);
-      const conditions = study.conditions.map((c) => (c === build ? { ...c, fitted: parts } : c));
+      const tolerances = readTolerances(form, parts);
+      const recorded: AntennaCondition = { ...build, fitted: parts, tolerances };
+      const request = benchRequest(design, recorded, parts, fixed, inventory, library);
+      const conditions = study.conditions.map((c) => (c === build ? recorded : c));
       useDesignStore
         .getState()
         .step(
@@ -213,6 +224,7 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
       const saved = useDesignStore.getState().design;
       if (saved.antennas?.conditions !== conditions)
         throw new Error('Unable to save the fitted parts.');
+      if (phone) useShell.getState().setDetent('full');
       submit({ design: saved, request });
       setModels({});
       setFields({});
@@ -324,6 +336,11 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
             result={result}
             choice={choice}
             onChoice={choose}
+            nominal={nominal}
+            onNominal={(show) => {
+              setNominal(show);
+              choose('one');
+            }}
             onApply={copy}
           />
         )}
@@ -343,7 +360,7 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
           className="bench-fit"
           onSubmit={(e) => {
             e.preventDefault();
-            find();
+            find(e.currentTarget);
           }}
           onChange={invalidate}
         >
@@ -429,6 +446,13 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
                 </div>
               );
             })}
+          <AntennaTolerances
+            key={JSON.stringify(build.tolerances)}
+            parts={model.parts ?? base}
+            saved={build.tolerances}
+            held={fixed}
+            library={inventory.source === 'library'}
+          />
           <details className="bench-stock">
             <summary>
               {inventory.source === 'library' ? 'S2P library' : 'Available L and C values'} · edit

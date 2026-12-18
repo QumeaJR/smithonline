@@ -1,5 +1,6 @@
 import {
   antennaValues,
+  benchTolerances,
   compareAntennaBuild,
   assessAntennas,
   activeLoads,
@@ -95,6 +96,25 @@ export function compareBoard(
   } catch (e) {
     return { error: problem(e) };
   }
+}
+
+export function readTolerances(form: HTMLFormElement, parts: readonly Element[]) {
+  const fields = new FormData(form);
+  return benchTolerances(
+    parts.flatMap((_, index) => {
+      const units = fields.get('unit-' + index);
+      if (!units) return [];
+      return [
+        {
+          index,
+          unit: units,
+          fitted: Number(fields.get('old-' + index)),
+          replacement: Number(fields.get('new-' + index)),
+        },
+      ];
+    }),
+    parts,
+  );
 }
 
 export function benchRequest(

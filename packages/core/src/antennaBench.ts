@@ -8,6 +8,7 @@ import {
   antennaZAt,
   assessAntennas,
   type AntennaBand,
+  type BenchTolerance,
   type AntennaCondition,
   type AntennaGoal,
   type AntennaFrame,
@@ -159,7 +160,19 @@ export interface BenchScore {
   frequency: number;
   power: number;
 }
+export interface BenchSpread {
+  cases: number;
+  improved: number;
+  tied: number;
+  /** Range of the selected objective. Power is a fraction of available source power. */
+  low: number;
+  high: number;
+  /** Smallest improvement against the corresponding fitted case. */
+  margin: number;
+  limiting: { index: number; fitted: number; replacement?: number }[];
+}
 export interface BenchChoice extends BenchScore {
+  spread?: BenchSpread;
   changes: BenchChange[];
   traces: AntennaTrace[];
 }
@@ -167,6 +180,8 @@ export interface BenchResult {
   before: BenchScore;
   one?: BenchChoice;
   two?: BenchChoice;
+  /** Present when tolerances were checked. Empty when no change improved every case. */
+  checked?: { one?: BenchChoice; two?: BenchChoice };
   marker: number;
   load: Complex;
   sensitivity: number;
@@ -213,6 +228,44 @@ function score(traces: readonly AntennaTrace[]): BenchScore {
   };
 }
 
+function variation(
+  el: Element,
+  row: BenchTolerance | undefined,
+  which: 'fitted' | 'replacement',
+): Element[] {
+  if (!row?.[which] || (el.kind !== 'L' && el.kind !== 'C')) return [el];
+  const delta = row[which] * (row.unit === '%' ? el.value / 100 : row.unit === 'pF' ? 1e-12 : 1e-9);
+  if (!(delta > 0 && el.value > delta && Number.isFinite(el.value + delta)))
+    throw new Error('Tolerance must leave a positive value at #' + (row.index + 1) + '.');
+  return [el, { ...el, value: el.value - delta }, { ...el, value: el.value + delta }];
+}
+
+/** Validate both project imports and worker requests. Keep only known fields. */
+export function benchTolerances(raw: unknown, network: readonly Element[]): BenchTolerance[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > network.length)
+    throw new Error('Invalid part tolerances.');
+  const rows: BenchTolerance[] = [];
+  const used = new Set<number>();
+  for (const row of raw) {
+    const { index, unit, fitted, replacement } = row ?? {};
+    const el = network[index];
+    if (
+      !Number.isInteger(index) ||
+      used.has(index) ||
+      !el ||
+      (el.kind !== 'L' && el.kind !== 'C') ||
+      (unit !== '%' && unit !== (el.kind === 'L' ? 'nH' : 'pF')) ||
+      ![fitted, replacement].every((v) => Number.isFinite(v) && v >= 0 && (unit !== '%' || v < 100))
+    )
+      throw new Error('Check part tolerances. Use non-negative values and percentages below 100.');
+    used.add(index);
+    variation(el, row, 'fitted');
+    if (fitted || replacement) rows.push({ index, unit, fitted, replacement });
+  }
+  return rows;
+}
+
 /** Evaluate the board's own measurement grid. Invert AFTER interpolating
  * complex input S11, not by interpolating a second, guessed load sweep.
  * Results are conditional on the unchanged antenna and the fitted model. */
@@ -222,46 +275,69 @@ export function suggestAntennaSwaps(req: BenchRequest): BenchResult {
   const grid = antennaGrid(study, true);
   const lo = grid[0]!.frequency,
     hi = grid.at(-1)!.frequency;
-  let sensitivity = 0;
-  const recovered: AntennaFrame[] = grid.map(({ frequency, loads }) => {
-    const p = recoverAntennaAt(network, loads[0]!.z, frequency, build.z0);
-    sensitivity = Math.max(sensitivity, p.sensitivity);
-    return { frequency, loads: [{ condition: 0, z: p.z }] };
-  });
+  const rows = benchTolerances(build.tolerances, network);
+  const limits = new Map(rows.map((row) => [row.index, row]));
   const marker = bands.some((b) => req.marker >= b.start && req.marker <= b.stop) ? req.marker : lo;
   const load = recoverAntennaAt(network, antennaZAt(build, marker), marker, build.z0).z;
   const options = [...new Set(req.indices)].flatMap((index) => {
     const el = network[index];
     if (!el || ('fixedForOptimization' in el && el.fixedForOptimization)) return [];
     const variants = alternatives(el, stock, lo, hi);
-    return variants.length ? [{ index, variants }] : [];
+    const count =
+      variants.length * (stock.kind === 'values' && limits.get(index)?.replacement ? 3 : 1);
+    return count ? [{ index, variants, count }] : [];
   });
   if (!options.length)
     throw new Error(
       'No alternatives for the free positions. Check stock, part coverage and fixed values.',
     );
-  const singles = options.reduce((n, o) => n + o.variants.length, 0);
-  const pairs =
-    options.reduce((n, o) => n + o.variants.length * (singles - o.variants.length), 0) / 2;
-  const budget = Math.min(25000, Math.floor(12e6 / grid.length));
-  if (singles > budget)
-    throw new Error('Narrow the stock lists or fix more positions to search these bands.');
+  const fits = 3 ** rows.filter((r) => r.fitted).length;
+  const singles = options.reduce((n, o) => n + o.count, 0);
+  const pairs = options.reduce((n, o) => n + o.count * (singles - o.count), 0) / 2;
+  const budget = Math.min(25000, Math.floor(12e6 / grid.length)) / fits;
+  if (fits * grid.length > 250000 || singles > budget)
+    throw new Error(
+      'Too many cases. Narrow the stock lists, select fewer positions or reduce the number of tolerances.',
+    );
   const pairsSkipped = singles + pairs > budget;
-  const trial = network.slice();
-  const evaluate = () => {
+  const checking = fits > 1 || options.some((o) => o.count > o.variants.length);
+  function evaluate(trial: readonly Element[], recovered: AntennaFrame[]) {
     const t = assessAntennas(trial, z0, study, recovered).worst;
-    // Input power accepted by a passive PCB bounds power at the antenna.
     for (const p of t.points) {
       if (!(p.power <= 1 - cabs(sourceGamma(p.input, z0, sourceX)) ** 2 + 1e-8))
         throw new Error('The model implies gain. Check part data.');
     }
     return score([t]);
-  };
-  const before = evaluate();
-  // Direct measured input, with no second ladder, anchors the comparison.
+  }
+
+  // Each possible fitted board must explain the same measured input. Recover
+  // once per board. A part that stays soldered in keeps its actual value.
+  let boards = [network.slice()];
+  for (const row of rows) {
+    if (!row.fitted) continue;
+    const values = variation(network[row.index]!, row, 'fitted');
+    boards = boards.flatMap((board) =>
+      values.map((el) => {
+        const copy = board.slice();
+        copy[row.index] = el;
+        return copy;
+      }),
+    );
+  }
   const measured = assessAntennas([], z0, study, grid).worst.worstMatch;
-  before.vswr = measured.vswr;
-  before.frequency = measured.frequency;
+  let sensitivity = 0;
+  const cases = boards.map((board) => {
+    const recovered = grid.map(({ frequency, loads }) => {
+      const p = recoverAntennaAt(board, loads[0]!.z, frequency, build.z0);
+      sensitivity = Math.max(sensitivity, p.sensitivity);
+      return { frequency, loads: [{ condition: 0, z: p.z }] };
+    });
+    const before = evaluate(board, recovered);
+    before.vswr = measured.vswr;
+    before.frequency = measured.frequency;
+    return { board, recovered, before };
+  });
+  const { before, recovered } = cases[0]!;
   const result: BenchResult = {
     before,
     marker,
@@ -270,21 +346,76 @@ export function suggestAntennaSwaps(req: BenchRequest): BenchResult {
     pairsSkipped,
     tested: 0,
     rejected: 0,
+    ...(checking ? { checked: {} } : {}),
   };
-  const cost = (s: BenchScore) => (goal === 'power' ? 1 - s.power : s.vswr);
+  const metric = (s: BenchScore) => (goal === 'power' ? s.power : s.vswr);
+  const gain = (base: BenchScore, test: BenchScore) =>
+    goal === 'power' ? test.power - base.power : base.vswr - test.vswr;
+  const epsilon = 1e-10;
+  function inspect(changes: BenchChange[], nominal: BenchScore): BenchSpread {
+    const spread: BenchSpread = {
+      cases: 0,
+      improved: 0,
+      tied: 0,
+      low: Infinity,
+      high: -Infinity,
+      margin: Infinity,
+      limiting: [],
+    };
+    const replacements = changes.reduce<BenchChange[][]>(
+      (sets, { index, replacement }) => {
+        const parts = variation(replacement, limits.get(index), 'replacement');
+        return sets.flatMap((set) => parts.map((part) => [...set, { index, replacement: part }]));
+      },
+      [[]],
+    );
+    for (const fit of cases) {
+      for (const set of replacements) {
+        const trial = fit.board.slice();
+        for (const c of set) trial[c.index] = c.replacement;
+        const test = spread.cases === 0 ? nominal : evaluate(trial, fit.recovered);
+        const improvement = gain(fit.before, test);
+        spread.cases++;
+        if (improvement > epsilon) spread.improved++;
+        else if (improvement >= -epsilon) spread.tied++;
+        spread.low = Math.min(spread.low, metric(test));
+        spread.high = Math.max(spread.high, metric(test));
+        if (improvement < spread.margin) {
+          spread.margin = improvement;
+          spread.limiting = rows.flatMap(({ index, fitted, replacement }) => {
+            const old = fit.board[index]!;
+            const part = set.find((c) => c.index === index)?.replacement;
+            const next = part?.kind === 'L' || part?.kind === 'C' ? part.value : undefined;
+            if ((old.kind !== 'L' && old.kind !== 'C') || (!fitted && !(replacement && next)))
+              return [];
+            return [
+              { index, fitted: old.value, ...(next !== undefined ? { replacement: next } : {}) },
+            ];
+          });
+        }
+      }
+    }
+    return spread;
+  }
   function check(changes: BenchChange[], key: 'one' | 'two') {
+    const trial = network.slice();
     for (const c of changes) trial[c.index] = c.replacement;
     result.tested++;
     try {
-      const s = evaluate();
-      const incumbent = result[key] ?? result.one ?? before;
-      if (cost(s) < cost(incumbent) - 1e-10) {
-        result[key] = { ...s, changes, traces: [] };
+      const s = evaluate(trial, recovered);
+      // Nominal is one of the required cases. A failure here rules out both rankings.
+      if (!(gain(before, s) > epsilon)) return;
+      const choice: BenchChoice = { ...s, changes, traces: [] };
+      const checked = result.checked;
+      if (checked) {
+        const spread = inspect(changes, s);
+        choice.spread = spread;
+        const best = checked[key] ?? checked.one;
+        if (spread.margin > (best?.spread?.margin ?? 0) + epsilon) checked[key] = choice;
       }
+      if (gain(result[key] ?? result.one ?? before, s) > epsilon) result[key] = choice;
     } catch {
       result.rejected++;
-    } finally {
-      for (const c of changes) trial[c.index] = network[c.index]!;
     }
   }
   for (const { index, variants } of options) {
@@ -306,7 +437,12 @@ export function suggestAntennaSwaps(req: BenchRequest): BenchResult {
   }
   if (result.tested === result.rejected)
     throw new Error('No physically valid replacements cover all selected bands.');
-  for (const choice of [result.one, result.two]) {
+  for (const choice of new Set([
+    result.one,
+    result.two,
+    result.checked?.one,
+    result.checked?.two,
+  ])) {
     if (!choice) continue;
     const changed = network.slice();
     for (const c of choice.changes) changed[c.index] = c.replacement;

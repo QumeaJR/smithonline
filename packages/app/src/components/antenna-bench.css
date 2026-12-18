@@ -198,3 +198,35 @@
     font-size: 12px;
   }
 }
+.bench-limits {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)) auto;
+  gap: 5px;
+  align-items: center;
+  margin-block: 7px;
+}
+.bench-limits > span {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.bench-limits > div {
+  display: contents;
+}
+.bench-limits select {
+  font: inherit;
+  padding: 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  background: var(--surface);
+}
+.bench-spread {
+  margin-block: 7px;
+  border-left: 3px solid var(--accent);
+  background: var(--inset);
+  padding: 6px 9px;
+  font-variant-numeric: tabular-nums;
+}
+.bench-spread.risk {
+  border-color: var(--warning);
+}

@@ -51,7 +51,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('selects the latest measurement and saves its actual parts without changing the circuit until copied', async () => {
+function useBenchWorker() {
   vi.stubGlobal(
     'Worker',
     class {
@@ -62,6 +62,10 @@ it('selects the latest measurement and saves its actual parts without changing t
       terminate() {}
     },
   );
+}
+
+it('selects the latest measurement and saves its actual parts without changing the circuit until copied', async () => {
+  useBenchWorker();
   const d = design();
   state().init(d);
   render(<BandOptimizer />);
@@ -172,4 +176,70 @@ it('records a different fitted S2P and requests measured replacements for that c
     cleanup();
     usePartLibrary.setState({ parts: saved });
   }
+});
+
+it('shows a keep recommendation for ties, saves limits per build and supports clearing them', async () => {
+  useBenchWorker();
+  const d = design();
+  state().init(d);
+  render(<BandOptimizer />);
+  const old = () => screen.getByLabelText<HTMLInputElement>('Fitted tolerance #1 Series L');
+  const next = () => screen.getByLabelText<HTMLInputElement>('New tolerance #1 Series L');
+  fireEvent.change(fitted(), { target: { value: '4' } });
+  fireEvent.change(old(), { target: { value: '1' } });
+  fireEvent.change(next(), { target: { value: '1' } });
+  confirm();
+  fireEvent.click(suggest());
+  await screen.findByText(/Keep the fitted parts/);
+  expect(screen.getByText('7 of 9 cases improve')).toBeTruthy();
+  expect(screen.getByText('2 unchanged · 0 worse')).toBeTruthy();
+  const saved = state().design;
+  expect(saved.elements).toEqual(d.elements);
+  expect(decodeDesign(encodeDesign(saved))?.antennas).toBeUndefined();
+  const parsed = designFromJsonFile(designFileText(saved));
+  if (!('value' in parsed)) throw Error(parsed.problem);
+  expect(parsed.value.antennas!.conditions[1]!.tolerances).toBeUndefined();
+  expect(parsed.value.antennas!.conditions[2]!.tolerances).toEqual([
+    { index: 0, unit: 'nH', fitted: 1, replacement: 1 },
+  ]);
+  cleanup();
+  state().init(parsed.value);
+  render(<BandOptimizer />);
+  expect(old().value).toBe('1');
+  expect(next().value).toBe('1');
+  fireEvent.change(old(), { target: { value: '' } });
+  fireEvent.change(next(), { target: { value: '' } });
+  confirm();
+  fireEvent.click(suggest());
+  await screen.findByText('Next bench test');
+  expect(screen.queryByText(/cases improve/)).toBeNull();
+  expect(state().design.antennas!.conditions[2]!.tolerances).toEqual([]);
+});
+
+it('rejects invalid percentages before saving and refuses malformed project limits', () => {
+  const d = design();
+  state().init(d);
+  render(<BandOptimizer />);
+  const initial = state().design;
+  fireEvent.change(screen.getByLabelText('Tolerance unit #1 Series L'), { target: { value: '%' } });
+  fireEvent.change(screen.getByLabelText('Fitted tolerance #1 Series L'), {
+    target: { value: '100' },
+  });
+  confirm();
+  fireEvent.click(suggest());
+  expect(screen.getByText(/percentages below 100/)).toBeTruthy();
+  expect(state().design).toBe(initial);
+  const study = d.antennas!;
+  const bad = {
+    ...d,
+    antennas: {
+      ...study,
+      conditions: study.conditions.map((c, i) =>
+        i === 1
+          ? { ...c, tolerances: [{ index: 0, unit: 'pF' as const, fitted: 1, replacement: 0 }] }
+          : c,
+      ),
+    },
+  };
+  expect('value' in designFromJsonFile(designFileText(bad))).toBe(false);
 });

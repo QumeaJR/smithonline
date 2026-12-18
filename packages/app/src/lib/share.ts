@@ -7,6 +7,7 @@ import {
   MAX_ANTENNAS,
   MAX_ANTENNA_BANDS,
   antennaBands,
+  benchTolerances,
   type AntennaBand,
   MAX_ANTENNA_POINTS,
   validateAntenna,
@@ -144,10 +145,12 @@ function antennaStudyOf(value: unknown): AntennaStudy | null {
     };
     try {
       validateAntenna(condition);
+      if (raw.tolerances !== undefined && !fitted) return null;
+      const tolerances = benchTolerances(raw.tolerances, fitted ?? []);
+      conditions.push(tolerances.length ? { ...condition, tolerances } : condition);
     } catch {
       return null;
     }
-    conditions.push(condition);
   }
   const { band, bands, goal, sourceX } = study;
   // Keep the original ordering. The first band sets the default marker.
