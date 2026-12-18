@@ -193,8 +193,17 @@ export interface GainCircleSpec {
 
 /** Everything that describes one design; this is what undo, autosave and share links carry. */
 export interface Design {
-  /** Independent measurements used only in the antenna optimizer. */
+  /** The lists used for a built antenna network, kept only in the project. */
+  readonly antennaInventory?: {
+    source: 'values' | 'library' | 'continuous';
+    inductors: string;
+    capacitors: string;
+    filter: string;
+  };
+  /** A study with bands drives DP1 and the sweep. Older studies are optimizer-only. */
   readonly antennas?: AntennaStudy;
+  /** After unlinking, keep the measured marker private until it is replaced. */
+  readonly privateMarker?: true;
   readonly name: string;
   /** Reference impedance, ohm. */
   readonly z0: number;

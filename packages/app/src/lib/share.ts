@@ -5,6 +5,9 @@
 import {
   E_SERIES,
   MAX_ANTENNAS,
+  MAX_ANTENNA_BANDS,
+  antennaBands,
+  type AntennaBand,
   MAX_ANTENNA_POINTS,
   validateAntenna,
   type AntennaStudy,
@@ -29,6 +32,7 @@ import {
   type Stackup,
   type SweepLoad,
 } from '@smithonline/core';
+import { antennaLoadModel, linkAntenna } from './antennaLink';
 import { elementProblem, isElement, sameStackup } from './elementRule';
 import {
   DEFAULT_LOSSES,
@@ -114,6 +118,7 @@ function antennaStudyOf(value: unknown): AntennaStudy | null {
       !raw.name.trim() ||
       raw.name.length > 255 ||
       typeof raw.enabled !== 'boolean' ||
+      (raw.raw !== undefined && typeof raw.raw !== 'boolean') ||
       (raw.built !== undefined && typeof raw.built !== 'boolean') ||
       !positive(raw.z0) ||
       !Array.isArray(raw.points) ||
@@ -130,6 +135,7 @@ function antennaStudyOf(value: unknown): AntennaStudy | null {
       name: raw.name,
       z0: raw.z0,
       enabled: raw.enabled,
+      ...(raw.raw !== undefined ? { raw: raw.raw } : {}),
       ...(raw.built !== undefined ? { built: raw.built } : {}),
       points,
     };
@@ -140,9 +146,23 @@ function antennaStudyOf(value: unknown): AntennaStudy | null {
     }
     conditions.push(condition);
   }
-  const { band, goal, sourceX } = study;
+  const { band, bands, goal, sourceX } = study;
+  // Keep the original ordering. The first band sets the default marker.
+  const selected: AntennaBand[] = [];
+  if (bands !== undefined) {
+    if (!Array.isArray(bands) || !bands.length || bands.length > MAX_ANTENNA_BANDS) return null;
+    for (const b of bands as AntennaBand[]) {
+      if (!b || !positive(b.start) || !positive(b.stop) || b.stop <= b.start) return null;
+      selected.push({ start: b.start, stop: b.stop });
+    }
+  }
   if (sourceX !== undefined && !Number.isFinite(sourceX)) return null;
-  const studyData = { goal, conditions, ...(sourceX !== undefined ? { sourceX } : {}) };
+  const studyData = {
+    goal,
+    conditions,
+    ...(selected.length ? { bands: selected } : {}),
+    ...(sourceX !== undefined ? { sourceX } : {}),
+  };
   if (band === undefined) return studyData;
   if (!band || !positive(band.start) || !positive(band.stop) || band.stop <= band.start)
     return null;
@@ -227,10 +247,12 @@ export const LONG_LINK = 4000;
  * carried but making the link long (some mail and chat tools cut long links).
  */
 export function shareMeasurementNote(
-  design: Pick<Design, 'measurement'>,
+  design: Pick<Design, 'measurement' | 'antennas' | 'privateMarker'>,
   linkLength = 0,
 ): string | null {
   const m = design.measurement;
+  if (design.antennas?.bands?.length || design.privateMarker)
+    return 'The link uses a reference load in place of measured data. Save JSON to keep the measurements';
   if (!m) return null;
   if (m.points.length > LINK_BOARD_POINTS)
     return `The measured board (${m.points.length} points, more than the ${LINK_BOARD_POINTS} a link carries) is left out of the link; save a .json file to send it`;
@@ -328,6 +350,21 @@ export function encodeDesign(design: Design, options: EncodeOptions = {}): strin
   // Keep measurement files and their names out of share and feedback URLs.
   const { build, measurement, ...rest } = design;
   delete rest.antennas;
+  delete rest.antennaInventory;
+  const linked =
+    !!design.privateMarker ||
+    !!design.antennas?.bands?.length ||
+    !!(design.sweep.loads && antennaLoadModel(design.sweep.loads));
+  if (linked) {
+    // The projected loads and DP1 also contain measurement data. Even a
+    // one-point sample, or a design named after the file, can identify it.
+    rest.name = 'Shared antenna network';
+    rest.load = { re: design.z0, im: 0 };
+    rest.sweep = DEFAULT_SWEEP;
+    delete rest.privateMarker;
+    delete rest.datapoints;
+    delete rest.startSlot;
+  }
   const rounded: Record<string, unknown> & { elements: Design['elements'] } = roundDeep({
     ...rest,
     elements,
@@ -350,7 +387,11 @@ export function encodeDesign(design: Design, options: EncodeOptions = {}): strin
     });
   }
   if (build) rounded.build = linkBuild(build);
-  if (measurement && (options.measurement || measurement.points.length <= LINK_BOARD_POINTS)) {
+  if (
+    !linked &&
+    measurement &&
+    (options.measurement || measurement.points.length <= LINK_BOARD_POINTS)
+  ) {
     // Files keep the full precision; a link rounds the impedances like the rest and keeps the
     // frequencies whole (six figures would merge the points of a narrow sweep: 1 GHz + 1 kHz).
     rounded.measurement = options.measurement
@@ -823,7 +864,23 @@ function designOf(
   const antennas = antennaStudyOf(raw.antennas);
   if (raw.antennas !== undefined && !antennas) return null;
   const sweep = (raw.sweep ?? {}) as Record<string, unknown>;
-  return {
+  const saved = raw.antennaInventory as Record<string, unknown> | undefined;
+  const restored: Design = {
+    ...(antennas &&
+    saved &&
+    (saved.source === 'values' || saved.source === 'library' || saved.source === 'continuous') &&
+    typeof saved.inductors === 'string' &&
+    typeof saved.capacitors === 'string' &&
+    typeof saved.filter === 'string'
+      ? {
+          antennaInventory: {
+            source: saved.source,
+            inductors: saved.inductors,
+            capacitors: saved.capacitors,
+            filter: saved.filter,
+          },
+        }
+      : {}),
     name: typeof raw.name === 'string' ? raw.name.slice(0, MAX_DESIGN_NAME) : unnamed,
     z0: positive(raw.z0) ? raw.z0 : 50,
     frequency: positive(raw.frequency) ? raw.frequency : 1e9,
@@ -835,6 +892,7 @@ function designOf(
     qContours: numbers(raw.qContours),
     sweep: sweepOf(sweep),
     ...(antennas ? { antennas } : {}),
+    ...(raw.privateMarker === true ? { privateMarker: true } : {}),
     twoPort: twoPortOf(raw.twoPort),
     showStability: raw.showStability === true,
     gainCircles: gainCirclesOf(raw.gainCircles),
@@ -847,6 +905,18 @@ function designOf(
     ...build,
     ...measurementPatch(raw.measurement),
   };
+  if (!antennas?.bands?.length) return restored;
+  // DP1 and the impedance sweep are projections, never competing sources of
+  // truth. Rebuild both from the original S11 and reattach its load model.
+  try {
+    antennaBands(antennas);
+    const linked = linkAntenna(restored, antennas, restored.frequency);
+    return restored.sweep.enabled
+      ? linked
+      : { ...linked, sweep: { ...linked.sweep, enabled: false } };
+  } catch {
+    return null;
+  }
 }
 
 /**

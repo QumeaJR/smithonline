@@ -26,6 +26,7 @@ import {
   userDatapoints,
   type UserDatapoint,
 } from '../lib/datapoints';
+import { syncAntennaEdit, unlinkAntenna } from '../lib/antennaLink';
 import { twoPortFromFile } from '../lib/import';
 import { hasMeasuredLoad, nearestRow } from '../lib/measuredLoad';
 import { DEFAULT_STRESS } from '../lib/stress';
@@ -508,7 +509,17 @@ export const useDesignStore = create<DesignState>()((rawSet, get) => {
     // A no-op (for example moving the first element up) leaves history alone.
     if (changed === current) return;
     // A whole new design (a workflow's start, a lesson step) gets its own build as well.
-    const next = ownBuild(changed);
+    let synced: Design;
+    try {
+      synced = syncAntennaEdit(current, changed);
+    } catch (e) {
+      pending = undefined;
+      get().setMessage(e instanceof Error ? e.message : 'Check the antenna measurement.', {
+        error: true,
+      });
+      return;
+    }
+    const next = ownBuild(synced);
     // A change that would leave the design unusable is refused with a word, whichever path
     // asked for it (a 0 Hz row from a measured file, a NaN through the API).
     if (!sound(next)) {
@@ -746,7 +757,19 @@ export const useDesignStore = create<DesignState>()((rawSet, get) => {
       named('Changed the load and frequency', () =>
         update((d) => {
           pending = undefined;
-          const next = deviceFollows(fn(d));
+          const imported = fn(d);
+          // Import and S-Plot can explicitly replace DP1. Keep the old study
+          // in Undo and never pair its measurement with the new load.
+          const replace =
+            d.antennas?.bands?.length &&
+            imported.antennas === d.antennas &&
+            imported.load !== d.load;
+          const detached = replace ? unlinkAntenna(imported) : imported;
+          const next = deviceFollows(
+            replace && imported.sweep.loads !== d.sweep.loads
+              ? { ...detached, sweep: imported.sweep }
+              : detached,
+          );
           // The device's note (a clamped frequency) rides after the step's own words.
           if (label) {
             pending = typeof pending === 'string' && pending ? `${label}; ${pending}` : label;
@@ -758,7 +781,9 @@ export const useDesignStore = create<DesignState>()((rawSet, get) => {
       named(`Changed f to ${fmtFrequency(frequency)}`, () =>
         update((d) => {
           // Over a measured load the nominal point (DP1) is the row nearest f, live.
-          const row = hasMeasuredLoad(d) ? nearestRow(d.sweep.loads ?? [], frequency) : null;
+          const linked = !!d.antennas?.bands?.length;
+          const row =
+            !linked && hasMeasuredLoad(d) ? nearestRow(d.sweep.loads ?? [], frequency) : null;
           if (row) {
             pending = `Changed f to ${fmtFrequency(frequency)}; DP1 is the ${fmtFrequency(row.frequency)} row`;
           }
@@ -778,12 +803,15 @@ export const useDesignStore = create<DesignState>()((rawSet, get) => {
             ...d,
             frequency,
             ...(row ? { load: { re: row.z.re, im: row.z.im } } : {}),
-            // Lines and stubs keep their electrical length at the new design frequency.
-            elements: d.elements.map((el) =>
-              el.kind === 'line' || el.kind === 'openStub' || el.kind === 'shortStub'
-                ? { ...el, refFrequency: frequency }
-                : el,
-            ),
+            // Moving the marker on a measured antenna leaves the physical
+            // network alone. Ordinary design edits keep electrical length.
+            elements: linked
+              ? d.elements
+              : d.elements.map((el) =>
+                  el.kind === 'line' || el.kind === 'openStub' || el.kind === 'shortStub'
+                    ? { ...el, refFrequency: frequency }
+                    : el,
+                ),
             // A device read from a file follows the frequency.
             twoPort: fromFile ?? d.twoPort,
           };
@@ -957,6 +985,10 @@ export const useDesignStore = create<DesignState>()((rawSet, get) => {
         const d = get().design;
         // The start is load and frequency; every other point is stored with the list.
         if (startIndex(d) === index) {
+          if (d.antennas?.bands?.length && patch.frequency !== undefined && !patch.z) {
+            get().setFrequency(patch.frequency);
+            return;
+          }
           // One history entry whether one field or both change.
           update((cur) => {
             const withLoad = patch.z ? { ...cur, load: patch.z } : cur;

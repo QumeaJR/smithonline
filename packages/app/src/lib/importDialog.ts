@@ -72,7 +72,9 @@ export function openImportText(
       ? `${fileName}: ${hz(frequency)} is outside the file (${hz(src.covers[0])} to ${hz(src.covers[1])}); the two-port panel holds the nearest end`
       : `${fileName}: device parameters at ${hz(frequency)} are in the two-port panel`;
   }
-  showImported(parsed);
+  showImported(
+    parsed.kind === 'rows' && /\.s1p$/i.test(fileName) ? { ...parsed, onePortText: text } : parsed,
+  );
   return { note, dialog: true, twoPort: parsed.kind === 'twoPort' };
 }
 

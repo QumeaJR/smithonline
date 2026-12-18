@@ -59,7 +59,10 @@ function bandPoints(points: number): number {
  * brings the previous design back. The tool head (or the phone's sheet)
  * around it carries its name and close button.
  */
-export function BandOptimizer({ onOverlay }: { onOverlay?: OverlayHandler } = {}) {
+export function BandOptimizer({
+  onOverlay,
+  initialStep,
+}: { onOverlay?: OverlayHandler; initialStep?: 'circuit' | 'bands' | 'results' | undefined } = {}) {
   const study = useDesignStore((s) => s.design.antennas);
   const busy = useJobs((s) => !!s.jobs.optimize);
   const [mode, setMode] = useState<'single' | 'antennas' | null>(null);
@@ -78,7 +81,11 @@ export function BandOptimizer({ onOverlay }: { onOverlay?: OverlayHandler } = {}
           ]}
         />
       </div>
-      {current === 'antennas' ? <AntennaMatcher onOverlay={onOverlay} /> : <SingleOptimizer />}
+      {current === 'antennas' ? (
+        <AntennaMatcher initialStep={initialStep} onOverlay={onOverlay} />
+      ) : (
+        <SingleOptimizer />
+      )}
     </>
   );
 }

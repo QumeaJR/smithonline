@@ -97,7 +97,14 @@ export interface ChartProps {
    */
   readonly measuredLoad?: MeasuredLoadTrace | null;
   readonly antennaTraces?:
-    readonly { name: string; color: string; inputs: readonly Complex[]; worst: Complex }[] | null;
+    | readonly {
+        name: string;
+        color: string;
+        inputs: readonly Complex[];
+        worst: Complex;
+        measured?: boolean;
+      }[]
+    | null;
   /** The measured board against the design (phase D6). */
   readonly measuredBoard?: MeasuredBoardTrace | null;
   /** The network as built with its component packages, drawn dotted. */
@@ -1298,6 +1305,7 @@ export function SmithChart({
                 <title>{trace.name}</title>
                 <path
                   d={pathOf(trace.inputs, z0)}
+                  strokeDasharray={trace.measured ? '5 3' : undefined}
                   vectorEffect="non-scaling-stroke"
                   strokeWidth={2.4}
                 />

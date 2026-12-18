@@ -27,20 +27,19 @@
 .antenna .actions .btn.primary {
   flex: 1;
 }
+
 .antenna-line,
 .antenna-condition,
 .antenna-condition label,
-.antenna-scale,
-.antenna-band {
+.antenna-scale {
   display: flex;
   align-items: center;
-  gap: 6px;
   min-width: 0;
+  gap: 6px;
 }
 .antenna-line,
 .antenna-condition,
-.antenna-scale,
-.antenna-band {
+.antenna-scale {
   justify-content: space-between;
 }
 .antenna-line {
@@ -107,15 +106,6 @@
 }
 .antenna-reset:hover {
   text-decoration: underline;
-}
-.antenna-band {
-  border: none;
-  padding: 0;
-  margin: 1px 0 7px;
-  flex-wrap: wrap;
-}
-.antenna-band .ui-field {
-  font-size: 11.5px;
 }
 .antenna-result {
   padding: 4px 8px;
@@ -213,51 +203,314 @@
 .antenna summary {
   cursor: pointer;
 }
-.antenna-settings,
-.antenna-retry {
-  min-width: 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  padding: 6px;
-  margin: 4px 0;
-  display: grid;
-  gap: 5px;
+.modal.antenna-import:not(.sheet-full) {
+  width: min(530px, 95vw);
 }
-.antenna-settings legend,
-.antenna-stock summary {
+.aw-body {
+  padding: 14px 18px 16px;
+  overflow-wrap: anywhere;
+  line-height: 1.42;
+  font-size: 13px;
+}
+.antenna h3,
+.aw-body h3 {
+  font-size: 1.08em;
+  letter-spacing: -0.015em;
+  margin: 14px 0 6px;
+}
+.antenna p,
+.aw-body p {
+  color: var(--text-secondary);
+  margin: 6px 0 10px;
+  line-height: 1.42;
+}
+.antenna .aw-warning,
+.aw-body .aw-warning {
+  border-left: 3px solid var(--warning);
+  margin: 8px 0;
+  padding: 6px 8px;
+  background: var(--inset);
   color: var(--text-primary);
+}
+.aw-id,
+.aw-actions,
+.aw-steps,
+.aw-parts li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+}
+.aw-id {
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+  font-size: 0.95em;
+  min-width: 0;
+}
+.aw-id b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+.aw-id span {
+  flex-shrink: 0;
+}
+.aw-info {
+  padding: 6px 9px;
+  margin: 8px 0;
+  background: var(--inset);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 0.95em;
+}
+.aw-info b {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.aw-actions {
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+.aw-actions .primary {
+  flex: auto;
+}
+.aw-steps {
+  margin: 6px 0 12px;
+  gap: 0;
+}
+.aw-steps button {
+  font: inherit;
+  cursor: pointer;
+  font-size: 11px;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 3px;
+  background: none;
+  color: var(--text-secondary);
+  padding: 3px 0 6px;
+  border: 0;
+  border-bottom: 2px solid var(--border-subtle);
+}
+.aw-steps span {
+  font-weight: 600;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+}
+.aw-steps [aria-current],
+.aw-steps button:hover:enabled {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.aw-steps [aria-current] {
   font-weight: 600;
 }
-.antenna-settings > label {
-  display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
-  align-items: center;
-  gap: 4px;
-}
-.antenna-settings :is(input, textarea, select) {
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-  font: inherit;
-  color: var(--text-primary);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  padding: 4px;
-}
-.antenna-settings textarea {
-  resize: vertical;
-}
-.antenna-retry {
-  border-left: 3px solid var(--accent);
+.aw-steps [aria-current] span {
   background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.aw-steps button:disabled {
+  cursor: default;
+  opacity: 0.58;
+}
+.aw-source {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.aw-search {
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.aw-circuit {
+  width: 100%;
+  max-height: 90px;
+  background: var(--inset);
+  border-radius: var(--radius-sm);
+  display: block;
+  margin: 6px 0;
+}
+.aw-choice,
+.aw-source label,
+.aw-search > label,
+.aw-search details > label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 4px;
+  color: var(--text-secondary);
+  margin: 6px 0;
+}
+.aw-choice select,
+.aw-source input,
+.aw-search input:not([type='checkbox']),
+.aw-search textarea {
+  color: var(--text-primary);
+  font: inherit;
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  padding: 6px;
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+.aw-search details {
+  margin: 8px 0;
+}
+.antenna summary {
+  color: var(--text-primary);
+  font-weight: 600;
+  padding: 3px 0;
+}
+.aw-parts {
+  padding: 0;
+  margin: 6px 0;
+  list-style: none;
+}
+.aw-parts li {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.aw-parts li b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .antenna .antenna-condition small {
   white-space: normal;
 }
-.antenna .antenna-role {
-  font: inherit;
-  font-size: 11px;
-  flex: none;
-  width: 5.4em;
+.antenna th[scope='row'] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.antenna .aw-actions .btn {
+  min-height: 32px;
+}
+@media (pointer: coarse) {
+  .aw-body {
+    padding: 12px;
+  }
+  .aw-steps button {
+    min-height: 44px;
+  }
+  .aw-actions .btn,
+  .antenna .aw-actions .btn,
+  .aw-choice select,
+  .aw-source input {
+    min-height: 42px;
+  }
+}
+.aw-keep.antenna-line {
+  justify-content: flex-start;
+  margin: 9px 0;
+  cursor: pointer;
+}
+.aw-keep input {
+  accent-color: var(--accent);
+}
+.antenna-import .aw-body {
+  overflow: auto;
+}
+.antenna-import .actions {
+  justify-content: space-between;
+}
+.antenna-import h3,
+.antenna h3 {
+  font-weight: 600;
+}
+
+.aw-steps button[aria-current] {
+  opacity: 1;
+}
+.antenna .aw-stage[hidden] {
+  display: none;
+}
+.antenna .aw-result-list {
+  margin-top: 8px;
+}
+.antenna .aw-result-list .antenna-file {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.antenna .aw-result-list summary {
+  font-weight: 500;
+}
+.antenna .aw-info .antenna-line {
+  flex-wrap: wrap;
+}
+.antenna .antenna-result .antenna-line {
+  flex-wrap: wrap;
+  gap: 0 4px;
+}
+.antenna .antenna-result .antenna-line b {
+  white-space: normal;
+}
+.antenna .aw-info b {
+  white-space: nowrap;
+}
+.antenna .aw-parts span {
+  color: var(--text-secondary);
+}
+.antenna .aw-parts li b {
+  max-width: 64%;
+}
+.antenna .aw-note {
+  font-size: 11.5px;
+}
+.antenna .aw-preview {
+  padding: 2px 0;
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .antenna .aw-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    background: var(--surface);
+    padding: 6px 0;
+    margin: 5px 0;
+  }
+  .antenna .aw-source label,
+  .antenna .aw-choice {
+    margin: 3px 0;
+  }
+  .antenna .aw-circuit {
+    max-height: 71px;
+    margin: 4px 0;
+  }
+  .antenna h3 {
+    margin: 8px 0 4px;
+  }
+  .antenna .aw-info {
+    margin: 4px 0;
+    padding-block: 4px;
+  }
+  .antenna .aw-steps {
+    margin: 3px 0 7px;
+  }
+  .antenna .aw-steps button {
+    flex-direction: row;
+    justify-content: center;
+    font-size: 11px;
+    gap: 3px;
+    padding: 3px 0;
+    min-height: 36px;
+  }
+  .antenna .aw-steps span {
+    width: 15px;
+    height: 15px;
+  }
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .aw-steps {
+    scroll-margin-top: 58px;
+  }
 }

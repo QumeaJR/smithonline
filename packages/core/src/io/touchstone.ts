@@ -65,6 +65,9 @@ export interface TouchstoneData {
   readonly frequencyUnit: FrequencyUnit;
   /** Reference impedance, ohm. */
   readonly z0: number;
+  /** The legacy R fallback was used for an explicitly missing or invalid value.
+   * An antenna search must not silently assume the default in this case. */
+  readonly invalidReference?: true;
   readonly points: readonly TouchstonePoint[];
   /** Empty unless the file carried a noise block. */
   readonly noise: readonly TouchstoneNoisePoint[];
@@ -77,6 +80,7 @@ interface Options {
   format: TouchstoneFormat;
   unit: FrequencyUnit;
   z0: number;
+  invalidReference?: true;
   /** Touchstone 2 [Two-Port Data Order]: true when the file lists S12 before S21. */
   order12_21: boolean;
   /** [Reference] values collected so far while more are expected on the following lines. */
@@ -207,12 +211,16 @@ function readOptionLine(line: string, opts: Options): void {
       if (seenR) throw new TouchstoneError('Two R values on the Touchstone option line');
       seenR = true;
       const text = parts[i + 1];
-      if (text === undefined) continue;
+      if (text === undefined) {
+        opts.invalidReference = true;
+        continue;
+      }
       const r = Number(text);
       if (!Number.isFinite(r)) {
         throw new TouchstoneError(`Unknown option "${text}" after R on the Touchstone option line`);
       }
       if (r > 0) opts.z0 = r;
+      else opts.invalidReference = true;
       i++;
     } else {
       throw new TouchstoneError(`Unknown option "${p}" on the Touchstone option line`);
@@ -403,6 +411,7 @@ export function readTouchstone(text: string, ports?: number | null): TouchstoneD
     format: opts.format,
     frequencyUnit: opts.unit,
     z0: opts.z0,
+    ...(opts.invalidReference ? { invalidReference: true as const } : {}),
     points,
     noise,
     comments,

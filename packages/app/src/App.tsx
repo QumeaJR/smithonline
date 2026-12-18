@@ -244,8 +244,19 @@ export function App() {
   const [preview, setPreview] = useState<MatchSolution | null>(null);
   // The open tool lives in the shell store, so a guided workflow can open one (docs/09).
   const tool = useShell((s) => s.tool);
+  const [antennaLaunch, setAntennaLaunch] = useState<{
+    id: number;
+    step: 'circuit' | 'bands' | 'results';
+  } | null>(null);
   const [antennaOverlay, setAntennaOverlay] = useState<AntennaOverlay | null>(null);
   const backgroundTools = useShell((s) => s.background);
+  useEffect(
+    () =>
+      useShell.subscribe((s) => {
+        if (s.tool !== 'optimize' && !s.background.includes('optimize')) setAntennaLaunch(null);
+      }),
+    [],
+  );
   const feedbackOpen = useFeedback((s) => s.open);
   // A view other than the one the page started on, for the usage counts.
   const viewSeen = useRef(view);
@@ -1143,22 +1154,24 @@ export function App() {
     </div>
   );
 
+  // The wizard draws each scored interval separately. The full native
+  // sweep remains available in Response and on closing the wizard.
+  const focusedTraces =
+    tool === 'optimize' && antennaOverlay?.design === design ? antennaOverlay.traces : null;
   const smithChart = (
     <SmithChart
       result={result}
       z0={design.z0}
       options={chart}
       selected={selected}
-      sweep={sweep}
-      sweepKind={sweepKind}
+      sweep={focusedTraces ? null : sweep}
+      sweepKind={design.antennas?.bands?.length ? 'frequency' : sweepKind}
       realized={realization?.result ?? null}
-      realizedSweep={realizedSweepPoints}
+      realizedSweep={focusedTraces ? null : realizedSweepPoints}
       packaged={packaged}
-      packagedSweep={packagedSweepPoints}
+      packagedSweep={focusedTraces ? null : packagedSweepPoints}
       measuredLoad={measuredTrace}
-      antennaTraces={
-        tool === 'optimize' && antennaOverlay?.design === design ? antennaOverlay.traces : null
-      }
+      antennaTraces={focusedTraces}
       measuredBoard={boardTrace}
       target={targetOf(design)}
       vswrCircles={design.vswrCircles}
@@ -1440,7 +1453,11 @@ export function App() {
     id === 'match' ? (
       <AutoMatch zin={result.zin} elements={elements} onPreview={setPreview} onClose={closeTool} />
     ) : id === 'optimize' ? (
-      <BandOptimizer onOverlay={setAntennaOverlay} />
+      <BandOptimizer
+        key={antennaLaunch?.id}
+        onOverlay={setAntennaOverlay}
+        initialStep={antennaLaunch?.step}
+      />
     ) : id === 'montecarlo' ? (
       <MonteCarloPanel />
     ) : (
@@ -1581,6 +1598,19 @@ export function App() {
         <ImportDialog
           key={imported.id}
           file={imported.file}
+          onAntenna={
+            touring
+              ? undefined
+              : (step) => {
+                  useDesignStore.getState().setView('chart');
+                  setAntennaLaunch({ id: imported.id, step });
+                  openTool('optimize');
+                  if (phone) {
+                    useShell.getState().pushTool();
+                    useShell.getState().setDetent('full');
+                  }
+                }
+          }
           onClose={() => useImported.setState({ imported: null })}
         />
       )}
@@ -1621,7 +1651,9 @@ export function App() {
         </div>
       )}
       <WorkflowDriver />
-      {(coarse || phone) && <Toast />}
+      {(coarse || phone) && !(imported?.file.kind === 'rows' && imported.file.onePortText) && (
+        <Toast />
+      )}
     </Shell>
   );
 }

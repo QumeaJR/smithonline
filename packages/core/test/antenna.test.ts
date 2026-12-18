@@ -6,16 +6,23 @@ import {
   syntheticPart,
   withoutData,
   WIFI_24,
+  antennaBands,
   antennaCost,
   antennaGrid,
   antennaOverlap,
+  antennaZAt,
   assessAntennas,
   complex,
   MAX_ANTENNAS,
   MAX_ANTENNA_POINTS,
   optimizeBand,
   OPTIMIZE_FAIL,
+  rawAntenna,
   readAntenna,
+  readRawAntenna,
+  readTouchstone,
+  suggestAntennaBands,
+  validateAntenna,
   type AntennaCondition,
   type AntennaStudy,
   type Element,
@@ -88,7 +95,9 @@ describe('antenna measurements', () => {
   it.each(['# MHz S RI R 0', '# MHz S RI R -50', '# MHz S RI R ! invalid', '# MHz Z RI R 50'])(
     'rejects invalid option %s',
     (line) => {
-      expect(() => readAntenna('invalid.s1p', line + '\n900 .1 .2\n1100 .2 .3')).toThrow();
+      const text = line + '\n900 .1 .2\n1100 .2 .3';
+      expect(() => readAntenna('invalid.s1p', text)).toThrow();
+      expect(() => rawAntenna('invalid.s1p', readTouchstone(text, 1))).toThrow();
     },
   );
   it.each(['0 0 0', '900 0 0', '901 0 0', '800 1 0', '800 .8 .8', '800 NaN 0'])(
@@ -108,6 +117,157 @@ describe('antenna measurements', () => {
     }));
     expect(() => antennaGrid(vswr({ ...low, points }))).toThrow(/samples/);
   });
+});
+
+describe('raw measurements and suggested frequency bands', () => {
+  const text = `# MHz S RI R 75
+2000 1.1 0
+2391 .4 0
+2392 .3 0
+2393 .4 0
+2400 -.3 .4
+2450 .3 -.4
+2483 .7 -.4
+2484 .3 -.4
+3000 1 0`;
+  const raw = readRawAntenna('wide.S1P', text);
+  it('keeps the original reference and full trace available for inspection without clipping', () => {
+    expect(raw).toEqual(rawAntenna('wide.S1P', readTouchstone(text, 1)));
+    expect(raw.raw).toBe(true);
+    expect(raw.points).toHaveLength(9);
+    expect(raw.points[0]!.gamma.re).toBe(1.1);
+    expect(antennaZAt(raw, 2000e6).re).toBeCloseTo(-1575, 10);
+    expect(antennaZAt(raw, 2425e6)).toEqual(complex(75));
+    expect(() => antennaZAt(raw, 3000e6 + 1)).toThrow(/Extrapolation/);
+    expect(() => validateAntenna({ ...raw, raw: false })).toThrow(/passive/);
+    expect(() => validateAntenna({ ...raw, points: [...raw.points].reverse() })).toThrow(
+      /increasing/,
+    );
+    expect(() => antennaGrid(vswr(raw))).toThrow(/passive/);
+  });
+  it('suggests Wi-Fi without adding nearby ripple and validates interpolated edges', () => {
+    expect(suggestAntennaBands(raw)).toEqual([WIFI_24]);
+    const band = { ...vswr(raw), bands: [WIFI_24] };
+    const cropped = vswr(readAntenna('wide.S1P', text, WIFI_24));
+    expect(assessAntennas([], 50, band).cost).toBeCloseTo(assessAntennas([], 50, cropped).cost, 12);
+    for (const point of ['2450 .3', '2484 .3']) {
+      const c = readRawAntenna('bad.s1p', text.replace(point, point.slice(0, 5) + '1.01'));
+      expect(suggestAntennaBands(c)).not.toContainEqual(WIFI_24);
+      expect(() => antennaBands({ ...vswr(c), bands: [WIFI_24] })).toThrow(/passive/);
+    }
+  });
+  it('distinguishes separate return-loss dips and avoids assigning a standard to a flat broadband trace', () => {
+    const c = readRawAntenna(
+      'multi.s1p',
+      `# MHz S RI R 50
+800 .95 0
+900 .3 0
+910 .2 0
+920 .3 0
+2400 .9 0
+2450 .9 0
+2484 .9 0
+5200 .4 0
+5300 .2 0
+5400 .4 0
+6000 .95 0`,
+    );
+    expect(suggestAntennaBands(c)).toEqual([
+      { start: 900e6, stop: 920e6 },
+      { start: 5200e6, stop: 5400e6 },
+    ]);
+    const flat = { ...c, points: c.points.map((p) => ({ ...p, gamma: complex(0.1) })) };
+    expect(suggestAntennaBands(flat)).toEqual([{ start: 800e6, stop: 6000e6 }]);
+    expect(
+      suggestAntennaBands({ ...c, points: c.points.map((p) => ({ ...p, gamma: complex(1) })) }),
+    ).toEqual([]);
+  });
+});
+
+describe('disjoint operating bands', () => {
+  const lower = { start: 900e6, stop: 901e6 };
+  const upper = { start: 1900e6, stop: 1901e6 };
+  const dual = readRawAntenna(
+    'two.s1p',
+    `# MHz S RI R 50
+800 1 0
+900 .2 0
+900.1234 .6 0
+901 .2 0
+1400 1.2 0
+1900 .3 0
+1901 .3 0
+2000 1 0`,
+  );
+  const study = { ...vswr(dual), band: { start: 1, stop: 2 }, bands: [upper, lower] };
+  it('honors explicit bands over legacy settings, retaining native points and verifying each subgrid separately', () => {
+    expect(antennaBands(study)).toEqual([lower, upper]);
+    const grid = antennaGrid(study);
+    const verified = antennaGrid(study, true);
+    expect(grid).toHaveLength(2 * 201 + 1);
+    expect(verified).toHaveLength(2 * 401 + 2);
+    expect(verified.every((p) => p.frequency <= lower.stop || p.frequency >= upper.start)).toBe(
+      true,
+    );
+    expect(antennaCost(grid, 50, 'vswr')([])).toBeCloseTo(0.6, 12);
+    expect(antennaCost(grid, 50, 'power')([])).toBeCloseTo(0.36, 12);
+    const report = assessAntennas([], 50, study);
+    expect(report.worst.worstMatch.frequency).toBe(900.1234e6);
+    expect(report.worst.worstMatch.vswr).toBeCloseTo(4, 12);
+    expect(assessAntennas([], 50, { ...study, bands: [upper] }).cost).toBeCloseTo(0.3, 12);
+  });
+  it('rejects empty, excessive, touching, overlapping and invalid intervals', () => {
+    for (const bands of [[], Array.from({ length: 7 }, () => lower)]) {
+      expect(() => antennaBands({ ...study, bands })).toThrow(/1 to 6/);
+    }
+    for (const start of [900.4e6, 900.5e6]) {
+      expect(() =>
+        antennaBands({
+          ...study,
+          bands: [
+            { ...lower, stop: 900.5e6 },
+            { ...lower, start },
+          ],
+        }),
+      ).toThrow(/overlapping/);
+    }
+    expect(() =>
+      antennaGrid({ ...study, bands: [lower, { ...upper, start: upper.start - 1 }] }),
+    ).toThrow(/passive/);
+    expect(() => antennaGrid({ ...study, bands: [lower, { ...upper, stop: 2001e6 }] })).toThrow(
+      /Extrapolation/,
+    );
+  });
+  it.each(['vswr', 'power'] as const)(
+    'searches discrete parts across both bands without scoring the gap for %s',
+    (goal) => {
+      // Lower band needs ~8.84 nH to cancel -j50 ohm. The same part would
+      // badly detune the matched upper band, so both bands favor 2.7 nH.
+      const c = readRawAntenna(
+        'two.s1p',
+        `# MHz S RI R 50
+900 .2 -.4
+901 .2 -.4
+1400 1.2 0
+1900 0 0
+1901 0 0`,
+      );
+      const both = { conditions: [c], bands: [lower, upper], goal };
+      const ladder = {
+        frequency: 900e6,
+        z0: 50,
+        load: complex(50),
+        elements: [{ kind: 'L', orientation: 'series', value: 1e-9 }] as Element[],
+      };
+      const stock = { kind: 'values' as const, L: [1e-9, 2.7e-9, 8.8e-9], C: [] };
+      const single = searchAntennaStock(ladder, { ...both, bands: [lower] }, stock, [0]);
+      expect(single.elements[0]).toMatchObject({ value: 8.8e-9 });
+      const result = searchAntennaStock(ladder, both, stock, [0]);
+      expect(result.elements[0]).toMatchObject({ value: 2.7e-9 });
+      expect(result.after).toBeCloseTo(assessAntennas(result.elements, 50, both).cost, 12);
+      expect(result.frequencies.every((f) => f <= lower.stop || f >= upper.start)).toBe(true);
+    },
+  );
 });
 
 describe('one ladder across all conditions', () => {

@@ -3,7 +3,7 @@ import { cascade, seriesAbcd, throughAbcd, transmissionS21 } from './abcd.js';
 import { cabs, complex, type Complex } from './complex.js';
 import { gammaToZ, returnLossDb, vswr, zToGamma } from './conversions.js';
 import { ladderAbcd, type Element } from './elements.js';
-import { readTouchstone } from './io/touchstone.js';
+import { readTouchstone, type TouchstoneData } from './io/touchstone.js';
 import { sweepPoints } from './ladder.js';
 import { OPTIMIZE_FAIL } from './optimize.js';
 
@@ -15,6 +15,8 @@ export interface AntennaSample {
 export interface AntennaCondition {
   readonly name: string;
   readonly enabled: boolean;
+  /** A full measurement retained for inspection. Only passive bands may be scored. */
+  readonly raw?: boolean;
   /** Completed boards are display-only observations at the radio port. */
   readonly built?: boolean;
   /** Real reference of this S1P. Interpolate complex S11 in this reference before converting to Z. */
@@ -31,7 +33,9 @@ export type AntennaGoal = 'vswr' | 'power';
 
 export interface AntennaStudy {
   readonly conditions: readonly AntennaCondition[];
+  /** Legacy single-band selection. Explicit bands take precedence. */
   readonly band?: AntennaBand;
+  readonly bands?: readonly AntennaBand[];
   readonly goal: AntennaGoal;
   /** Imaginary part of the source impedance. Its real part is the design Z0. */
   readonly sourceX?: number;
@@ -40,6 +44,16 @@ export interface AntennaStudy {
 /** Bound file storage and scoring work. Never silently discard or decimate measurements. */
 export const MAX_ANTENNA_POINTS = 2001;
 export const MAX_ANTENNAS = 8;
+export const MAX_ANTENNA_BANDS = 6;
+
+export const WIFI_24: AntennaBand = { start: 2400e6, stop: 2483.5e6 };
+
+function requirePassive(p: AntennaSample): void {
+  if (!(cabs(p.gamma) < 1))
+    throw new Error(
+      `Expected a passive antenna with |S11| below 1 at ${p.frequency} Hz. Check calibration.`,
+    );
+}
 
 export function validateAntenna(c: AntennaCondition): void {
   if (!c.name.trim() || c.name.length > 255)
@@ -49,43 +63,92 @@ export function validateAntenna(c: AntennaCondition): void {
   if (c.points.length < 2 || c.points.length > MAX_ANTENNA_POINTS)
     throw new Error(`Use 2 to ${MAX_ANTENNA_POINTS} samples per S1P file.`);
   let last = 0;
-  for (const { frequency, gamma } of c.points) {
-    if (!(frequency > last && Number.isFinite(frequency)))
+  for (const p of c.points) {
+    if (!(p.frequency > last && Number.isFinite(p.frequency)))
       throw new Error('Frequencies must be positive and strictly increasing.');
-    if (!(cabs(gamma) < 1))
-      throw new Error(
-        `Expected a passive antenna with |S11| below 1 at ${frequency} Hz. Check calibration.`,
-      );
-    last = frequency;
+    if (!Number.isFinite(cabs(p.gamma))) throw new Error('S11 samples must be finite.');
+    if (!c.raw) requirePassive(p);
+    last = p.frequency;
   }
 }
 
-export const WIFI_24: AntennaBand = { start: 2400e6, stop: 2483.5e6 };
-
-/** Select a band explicitly, before testing passivity. Preserve every native
- * point in the interval. At a fractional edge both bracketing samples must
- * also be valid. Never repair or skip an invalid point in the selected span. */
-export function readAntenna(name: string, text: string, band?: AntennaBand): AntennaCondition {
+function fromTouchstone(name: string, data: TouchstoneData): AntennaCondition {
   if (!/\.s1p$/i.test(name)) throw new Error('Choose a one-port Touchstone (.s1p) file.');
-  // The general reader accepts legacy files with a broken R option. Guessing
-  // the reference here can silently bias an entire multi-file optimization.
-  for (const line of text.split(/\r\n?|\n/)) {
-    const options = line.split('!', 1)[0]!.trim();
-    if (!options.startsWith('#')) continue;
-    const tokens = options.slice(1).trim().toUpperCase().split(/\s+/);
-    const r = tokens.indexOf('R');
-    if (r >= 0 && !(Number(tokens[r + 1]) > 0))
-      throw new Error('Expected a positive reference impedance after R.');
-  }
-  const data = readTouchstone(text, 1);
   if (data.parameter !== 'S' || data.ports !== 1)
     throw new Error('Expected one-port S parameters.');
-  const c: AntennaCondition = {
+  if (data.invalidReference) throw new Error('Expected a positive reference impedance after R.');
+  return {
     name,
     enabled: true,
     z0: data.z0,
     points: data.points.map((p) => ({ frequency: p.frequency, gamma: p.s[0]! })),
   };
+}
+
+/** Retain the entire sweep, even if the operator will need to select a smaller
+ * valid interval. Keep the original real reference and complex samples. */
+export function rawAntenna(name: string, data: TouchstoneData): AntennaCondition {
+  const c = { ...fromTouchstone(name, data), raw: true };
+  validateAntenna(c);
+  return c;
+}
+
+export function readRawAntenna(name: string, text: string): AntennaCondition {
+  return rawAntenna(name, readTouchstone(text, 1));
+}
+
+/** Index of the first sample at or above f. Never extrapolate or hold an endpoint. */
+function ceiling(rows: readonly AntennaSample[], f: number): number {
+  let lo = 0,
+    hi = rows.length - 1;
+  if (!rows.length || !(f >= rows[0]!.frequency && f <= rows[hi]!.frequency))
+    throw new Error(
+      'Measurement does not cover the requested frequency. Extrapolation is disabled.',
+    );
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (rows[mid]!.frequency < f) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function gammaAt(c: AntennaCondition, frequency: number): Complex {
+  const i = ceiling(c.points, frequency);
+  const b = c.points[i]!;
+  if (frequency === b.frequency) return b.gamma;
+  const a = c.points[i - 1]!;
+  const t = (frequency - a.frequency) / (b.frequency - a.frequency);
+  return complex(
+    a.gamma.re + t * (b.gamma.re - a.gamma.re),
+    a.gamma.im + t * (b.gamma.im - a.gamma.im),
+  );
+}
+
+/** Inspection at any measured frequency, including suspect rows. The optimizer
+ * separately checks passivity of all the points on which its result depends. */
+export function antennaZAt(c: AntennaCondition, frequency: number): Complex {
+  return gammaToZ(gammaAt(c, frequency), c.z0);
+}
+
+/** Inclusive bounds of native samples used, including the two brackets of
+ * each interpolated band edge. An exact endpoint needs no outside sample. */
+function span(c: AntennaCondition, band: AntennaBand): [number, number] {
+  let lo = ceiling(c.points, band.start);
+  const hi = ceiling(c.points, band.stop);
+  if (c.points[lo]!.frequency > band.start) lo--;
+  return [lo, hi];
+}
+
+function checkBand(c: AntennaCondition, band: AntennaBand): void {
+  const [lo, hi] = span(c, band);
+  for (let i = lo; i <= hi; i++) requirePassive(c.points[i]!);
+}
+
+/** Strict legacy reader, optionally cropping to an explicitly selected band. */
+export function readAntenna(name: string, text: string, band?: AntennaBand): AntennaCondition {
+  if (!/\.s1p$/i.test(name)) throw new Error('Choose a one-port Touchstone (.s1p) file.');
+  const c = fromTouchstone(name, readTouchstone(text, 1));
   if (!band) {
     validateAntenna(c);
     return c;
@@ -104,14 +167,8 @@ export function readAntenna(name: string, text: string, band?: AntennaBand): Ant
     )
   )
     throw new Error('Frequencies must be positive and strictly increasing.');
-  const edge = (frequency: number): AntennaSample => {
-    const i = rows.findIndex((p) => p.frequency >= frequency);
-    const b = rows[i]!;
-    if (b.frequency === frequency) return b;
-    const a = rows[i - 1]!;
-    validateAntenna({ ...c, points: [a, b] });
-    return { frequency, gamma: interpolateGamma(a, b, frequency) };
-  };
+  checkBand(c, band);
+  const edge = (frequency: number) => ({ frequency, gamma: gammaAt(c, frequency) });
   const selected = {
     ...c,
     points: [
@@ -122,15 +179,6 @@ export function readAntenna(name: string, text: string, band?: AntennaBand): Ant
   };
   validateAntenna(selected);
   return selected;
-}
-
-function interpolateGamma(a: AntennaSample, b: AntennaSample, frequency: number): Complex {
-  if (frequency === b.frequency) return b.gamma;
-  const t = (frequency - a.frequency) / (b.frequency - a.frequency);
-  return complex(
-    a.gamma.re + t * (b.gamma.re - a.gamma.re),
-    a.gamma.im + t * (b.gamma.im - a.gamma.im),
-  );
 }
 
 export function activeLoads(conditions: readonly AntennaCondition[]) {
@@ -146,6 +194,88 @@ export function antennaOverlap(conditions: readonly AntennaCondition[]): Antenna
   return stop > start ? { start, stop } : null;
 }
 
+/**
+ * Find measured windows, never extrapolated band edges. Propose the familiar
+ * Wi-Fi range only if the whole band is usable and the observed dip or the
+ * span of passive samples near 2.4 GHz supports it. Elsewhere propose runs of
+ * at least three samples with 6 dB return loss. These are editable hints,
+ * not evidence of an antenna standard, radiated power or occupied bandwidth.
+ */
+export function suggestAntennaBands(c: AntennaCondition): AntennaBand[] {
+  validateAntenna({ ...c, raw: true });
+  const mag = c.points.map((p) => cabs(p.gamma));
+  function runs(limit: number) {
+    const intervals: AntennaBand[] = [];
+    let first = 0;
+    for (let i = 0; i <= mag.length; i++) {
+      if (i < mag.length && mag[i]! < limit) continue;
+      if (i - first >= 3)
+        intervals.push({ start: c.points[first]!.frequency, stop: c.points[i - 1]!.frequency });
+      first = i + 1;
+    }
+    return intervals;
+  }
+  const passive = runs(1);
+  const wifi = passive.find((b) => b.start <= WIFI_24.start && b.stop >= WIFI_24.stop);
+  const dipLimit = 10 ** (-6 / 20);
+  const suggestions: AntennaBand[] = [];
+  let covered: AntennaBand | undefined;
+  if (wifi) {
+    const inBand = mag.filter(
+      (_, i) => c.points[i]!.frequency >= WIFI_24.start && c.points[i]!.frequency <= WIFI_24.stop,
+    );
+    // A flat, broadband match spanning GHz says nothing about Wi-Fi.
+    const focused = wifi.start >= 2.2e9 && wifi.stop <= 2.7e9;
+    const dip = Math.min(...inBand) < dipLimit && Math.max(...inBand) - Math.min(...inBand) >= 0.1;
+    if (inBand.length >= 3 && (focused || dip)) {
+      suggestions.push(WIFI_24);
+      // Do not turn adjacent ripple in the same narrow passband into a
+      // second target. Keep independent dips on a wide multiband sweep.
+      covered = focused ? wifi : WIFI_24;
+    }
+  }
+  if (Math.max(...mag) - Math.min(...mag) >= 0.1) {
+    const dips = runs(dipLimit).filter(
+      (b) => !covered || b.stop < covered.start || b.start > covered.stop,
+    );
+    suggestions.push(...dips.sort((a, b) => b.stop - b.start - (a.stop - a.start)));
+  }
+  // If no dips stand out, offer the widest contiguous passive span rather
+  // than guessing an application. Two samples suffice for a manual band.
+  if (!suggestions.length && passive.length)
+    suggestions.push(passive.reduce((a, b) => (b.stop - b.start > a.stop - a.start ? b : a)));
+  return suggestions.slice(0, MAX_ANTENNA_BANDS).sort((a, b) => a.start - b.start);
+}
+
+/** Sorted, disjoint optimization intervals common to every active bare load.
+ * Absent selection preserves the legacy overlap. An explicitly empty selection
+ * must not silently score the entire measurement. */
+export function antennaBands(study: AntennaStudy): AntennaBand[] {
+  const active = activeLoads(study.conditions);
+  if (!active.length)
+    throw new Error('Select at least one bare antenna load. Measured builds are comparisons only.');
+  if (study.conditions.length > MAX_ANTENNAS)
+    throw new Error(`Use up to ${MAX_ANTENNAS} conditions.`);
+  for (const c of active) validateAntenna({ ...c, raw: true });
+  const overlap = antennaOverlap(active);
+  if (!overlap)
+    throw new Error(
+      'No common frequency band. Deselect a condition or use overlapping measurements.',
+    );
+  const selection = study.bands ?? [study.band ?? overlap];
+  if (!selection.length || selection.length > MAX_ANTENNA_BANDS)
+    throw new Error(`Select 1 to ${MAX_ANTENNA_BANDS} bands.`);
+  const bands = [...selection].sort((a, b) => a.start - b.start);
+  for (const [i, band] of bands.entries()) {
+    if (!(band.start >= overlap.start && band.stop <= overlap.stop && band.stop > band.start))
+      throw new Error('Choose a band inside the shared range. Extrapolation is disabled.');
+    if (i > 0 && bands[i - 1]!.stop >= band.start)
+      throw new Error('Use separate bands or combine overlapping bands.');
+    for (const c of active) checkBand(c, band);
+  }
+  return bands;
+}
+
 interface Termination {
   readonly condition: number;
   readonly z: Complex;
@@ -157,48 +287,37 @@ export interface AntennaFrame {
 }
 
 /**
- * Each trace contributes all of its own in-band samples plus a common grid.
- * Verification also checks the midpoint of every adjacent pair on that trace.
- * Compute Z once and share an ABCD calculation across coincident frequencies.
+ * Each band gets 201 common evaluation frequencies including both edges.
+ * Each trace also contributes every native row within that band. Midpoints
+ * are computed within each band separately so even a non-passive stopband
+ * cannot affect the objective. With six bands, 2001 rows and eight traces
+ * there are at most 51,264 distinct verification loads.
  */
 export function antennaGrid(study: AntennaStudy, verify = false): AntennaFrame[] {
+  const bands = antennaBands(study);
   const active = activeLoads(study.conditions);
-  if (!active.length)
-    throw new Error('Select at least one bare antenna load. Measured builds are comparisons only.');
-  if (active.length > MAX_ANTENNAS) throw new Error(`Use up to ${MAX_ANTENNAS} conditions.`);
-  for (const c of active) validateAntenna(c);
-  const overlap = antennaOverlap(active);
-  if (!overlap)
-    throw new Error(
-      'No common frequency band. Deselect a condition or use overlapping measurements.',
-    );
-  const { start, stop } = study.band ?? overlap;
-  if (!(start >= overlap.start && stop <= overlap.stop && stop > start))
-    throw new Error('Choose a band inside the shared range. Extrapolation is disabled.');
-  const uniform = sweepPoints(start, stop, 201);
   const frames = new Map<number, Termination[]>();
-  for (const [condition, c] of active.entries()) {
-    const grid = new Set([start, stop, ...uniform.filter((f) => f > start && f < stop)]);
-    for (const p of c.points) if (p.frequency > start && p.frequency < stop) grid.add(p.frequency);
-    if (verify) {
-      const ordered = [...grid].sort((a, b) => a - b);
-      for (let i = 1; i < ordered.length; i++) {
-        const prev = ordered[i - 1]!;
-        grid.add(prev + (ordered[i]! - prev) / 2);
+  for (const { start, stop } of bands) {
+    const uniform = sweepPoints(start, stop, 201);
+    for (const [condition, c] of active.entries()) {
+      const grid = new Set([start, stop, ...uniform.filter((f) => f > start && f < stop)]);
+      for (const p of c.points)
+        if (p.frequency > start && p.frequency < stop) grid.add(p.frequency);
+      if (verify) {
+        const ordered = [...grid].sort((a, b) => a - b);
+        for (let i = 1; i < ordered.length; i++) {
+          const prev = ordered[i - 1]!;
+          grid.add(prev + (ordered[i]! - prev) / 2);
+        }
       }
-    }
-    let hi = 1;
-    for (const frequency of [...grid].sort((a, b) => a - b)) {
-      while (hi < c.points.length - 1 && c.points[hi]!.frequency < frequency) hi++;
-      const a = c.points[hi - 1]!,
-        b = c.points[hi]!;
-      const g = interpolateGamma(a, b, frequency);
-      const z = gammaToZ(g, c.z0);
-      if (!(z.re > 0 && Number.isFinite(z.re) && Number.isFinite(z.im)))
-        throw new Error(`Invalid termination at ${frequency} Hz.`);
-      const loads = frames.get(frequency) ?? [];
-      loads.push({ condition, z });
-      frames.set(frequency, loads);
+      for (const frequency of grid) {
+        const z = antennaZAt(c, frequency);
+        if (!(z.re > 0 && Number.isFinite(z.re) && Number.isFinite(z.im)))
+          throw new Error(`Invalid termination at ${frequency} Hz.`);
+        const loads = frames.get(frequency) ?? [];
+        loads.push({ condition, z });
+        frames.set(frequency, loads);
+      }
     }
   }
   return [...frames].sort(([a], [b]) => a - b).map(([frequency, loads]) => ({ frequency, loads }));

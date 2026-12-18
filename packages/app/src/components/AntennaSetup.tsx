@@ -9,56 +9,215 @@ import {
 import { PCB_TOPOLOGIES, pcbLadder, type PcbTopology } from '../lib/antenna';
 import { usePartLibrary } from '../store/usePartLibrary';
 import { useDesignStore } from '../store/useDesignStore';
+import { type Design, optimizationIndices } from '../lib/design';
+import { fmtComplex } from '../lib/format';
+import { linkAntenna } from '../lib/antennaLink';
 import { Button } from './ui/Button';
+import { OptimizerParts } from './OptimizerParts';
 
-export function PcbLadder({ frequency, busy }: { frequency: number; busy: boolean }) {
-  const [topology, setTopology] = useState<PcbTopology>('LC');
-  const [pkg, setPkg] = useState<PackageId | 'ideal'>('ideal');
+type Layout = PcbTopology | 'existing';
+
+function Topology({ elements }: Pick<Design, 'elements'>) {
+  const parts = elements.slice().reverse();
+  if (parts.length > 4 || parts.some((el) => el.kind !== 'L' && el.kind !== 'C'))
+    return <p>Current schematic · {parts.length} positions</p>;
+  const span = 200 / parts.length;
   return (
-    <fieldset className="antenna-settings" disabled={busy}>
-      <legend>PCB · radio to antenna</legend>
-      <label>
-        Topology
+    <svg
+      className="aw-circuit"
+      viewBox="0 0 300 84"
+      role="img"
+      aria-label="Network from radio to antenna"
+    >
+      <g fill="currentColor" fontSize="12" textAnchor="middle">
+        <text x="20" y="31">
+          Radio
+        </text>
+        <text x="273" y="31">
+          Antenna
+        </text>
+      </g>
+      {parts.map((el, i) => {
+        const series = 'orientation' in el && el.orientation === 'series';
+        const mid = 145 + (i - (parts.length - 1) / 2) * span;
+        return (
+          <g
+            key={i}
+            transform={'translate(' + mid + ' 27)'}
+            stroke="currentColor"
+            strokeWidth="1.6"
+            fill="none"
+          >
+            <path
+              d={
+                'M' +
+                -span / 2 +
+                ' 0H' +
+                (series ? -15 : 0) +
+                'M' +
+                (series ? 15 : 0) +
+                ' 0H' +
+                span / 2
+              }
+            />
+            {!series && (
+              <>
+                <circle r="2.8" fill="currentColor" />
+                <path d="M0 0V6M0 36V42M-10 42H10M-6 46H6M-3 50H3" />
+              </>
+            )}
+            <g
+              transform={series ? '' : 'translate(0 21) rotate(90)'}
+              stroke="var(--accent)"
+              strokeWidth="2"
+            >
+              <path
+                d={
+                  el.kind === 'L'
+                    ? 'M-15 0a5 6 0 0 1 10 0a5 6 0 0 1 10 0a5 6 0 0 1 10 0'
+                    : 'M-15 0H-3M-3 -9V9M3 -9V9M3 0H15'
+                }
+              />
+            </g>
+            <text
+              x={series ? 0 : 18}
+              y={series ? -11 : 25}
+              fill="currentColor"
+              stroke="none"
+              fontSize="12"
+              textAnchor="middle"
+            >
+              {el.kind}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+export function NetworkSetup({
+  design,
+  back,
+  next,
+}: {
+  design: Design;
+  back: () => void;
+  next: () => void;
+}) {
+  const study = design.antennas!;
+  const [choice, choose] = useState<Layout>(design.elements.length ? 'existing' : 'LC');
+  const [pkg, setPkg] = useState<PackageId | 'ideal'>('ideal');
+  const [r, setR] = useState(String(design.z0));
+  const [x, setX] = useState(String(study.sourceX ?? 0));
+  const valid = Number.isFinite(+r) && +r > 0 && x.trim() !== '' && Number.isFinite(+x);
+  const current = choice === 'existing' && design.elements.length > 0;
+  const layout = choice === 'existing' ? 'LC' : choice;
+  const parts = current
+    ? design.elements
+    : pcbLadder(
+        { ...design, z0: valid ? +r : design.z0, elements: [] },
+        design.frequency,
+        layout,
+        pkg,
+      ).elements;
+  function apply() {
+    if (!valid) return;
+    const replacement = { ...study, sourceX: +x };
+    const store = useDesignStore.getState();
+    store.step(
+      'Set matching network and radio source',
+      (d) => linkAntenna({ ...d, z0: +r, elements: parts }, replacement, d.frequency),
+      { undo: true },
+    );
+    if (useDesignStore.getState().design.antennas === replacement) next();
+  }
+  return (
+    <form
+      id="antenna-source"
+      onSubmit={(e) => {
+        e.preventDefault();
+        apply();
+      }}
+    >
+      <h3>What’s on the PCB?</h3>
+      <label className="aw-choice">
+        Network from radio to antenna
         <select
           aria-label="PCB topology"
-          value={topology}
-          onChange={(e) => setTopology(e.target.value as PcbTopology)}
+          value={current ? 'existing' : layout}
+          onChange={(e) => choose(e.target.value as Layout)}
         >
-          {Object.entries(PCB_TOPOLOGIES).map(([k, name]) => (
-            <option key={k} value={k}>
-              {name}
+          {design.elements.length > 0 && <option value="existing">Keep the current network</option>}
+          {Object.entries(PCB_TOPOLOGIES).map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
             </option>
           ))}
         </select>
       </label>
-      <label>
-        Package
-        <select
-          aria-label="Chip package"
-          value={pkg}
-          onChange={(e) => setPkg(e.target.value as PackageId | 'ideal')}
-        >
-          <option value="ideal">No package model</option>
-          {['0201', '0402', '0603', '0805', '1206'].map((p) => (
-            <option key={p} value={p}>
-              {p} · typical
-            </option>
-          ))}
-        </select>
-      </label>
-      <Button
-        size="sm"
-        onClick={() =>
-          useDesignStore
-            .getState()
-            .step('Added PCB matching network', (d) => pcbLadder(d, frequency, topology, pkg), {
-              undo: true,
-            })
-        }
-      >
-        Add network
-      </Button>
-    </fieldset>
+      <Topology elements={parts} />
+      {!current && (
+        <>
+          {design.elements.length > 0 && (
+            <p className="aw-warning">
+              Continuing replaces the existing network, including any fixed parts.
+            </p>
+          )}
+          <label className="aw-choice">
+            Chip package
+            <select
+              aria-label="Chip package"
+              value={pkg}
+              onChange={(e) => setPkg(e.target.value as PackageId | 'ideal')}
+            >
+              <option value="ideal">No package model</option>
+              {['0201', '0402', '0603', '0805', '1206'].map((p) => (
+                <option key={p} value={p}>
+                  {p} · typical parasitics
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
+      <h3>Radio source impedance</h3>
+      <div className="aw-source">
+        <label>
+          Resistance (Ω)
+          <input
+            type="number"
+            step="any"
+            aria-label="Source resistance in ohms"
+            value={r}
+            onChange={(e) => setR(e.target.value)}
+          />
+        </label>
+        <label>
+          Reactance (Ω)
+          <input
+            type="number"
+            step="any"
+            aria-label="Source reactance in ohms"
+            value={x}
+            onChange={(e) => setX(e.target.value)}
+          />
+        </label>
+      </div>
+      {valid ? (
+        <p title="The chart reference equals the real part of the source.">
+          Input target <b>{fmtComplex({ re: +r, im: -Number(x) })} Ω</b> · source conjugate
+        </p>
+      ) : (
+        <p role="alert">Enter positive resistance and finite reactance.</p>
+      )}
+      <div className="aw-actions">
+        <Button onClick={back}>Back</Button>
+        <Button variant="primary" type="submit" disabled={!valid}>
+          Next · Optimize
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -67,17 +226,30 @@ export function StockSearch({
   band,
   onRun,
   onEdit,
+  offered,
 }: {
   busy: boolean;
   band: AntennaBand;
-  onRun: (s: AntennaStock) => void;
+  onRun: (inventory: NonNullable<Design['antennaInventory']>, s?: AntennaStock) => void;
   onEdit: () => void;
+  offered: boolean;
 }) {
+  const design = useDesignStore((s) => s.design);
+  const indices = optimizationIndices(design.elements);
   const records = usePartLibrary((s) => s.parts);
-  const [source, setSource] = useState<'values' | 'library'>('values');
-  const [filter, setFilter] = useState('');
-  const [inductors, setL] = useState('1 1.2 1.5 1.8 2 2.2 2.4 2.7 3.3 3.9 4.7 5.6 6.8 8.2 10');
-  const [capacitors, setC] = useState('0.3 0.4 0.5 0.6 0.7 0.8 0.9 1 1.2 1.5 1.8 2.2 2.7 3.3');
+  const [source, setSource] = useState<'values' | 'library' | 'continuous'>(
+    design.antennaInventory?.source ?? 'values',
+  );
+  const tunable = indices.some(
+    (i) => source === 'continuous' || ['L', 'C'].includes(design.elements[i]!.kind),
+  );
+  const [filter, setFilter] = useState(design.antennaInventory?.filter ?? '');
+  const [inductors, setL] = useState(
+    design.antennaInventory?.inductors ?? '1 1.2 1.5 1.8 2 2.2 2.4 2.7 3.3 3.9 4.7 5.6 6.8 8.2 10',
+  );
+  const [capacitors, setC] = useState(
+    design.antennaInventory?.capacitors ?? '0.3 0.4 0.5 0.6 0.7 0.8 0.9 1 1.2 1.5 1.8 2.2 2.7 3.3',
+  );
   const [error, setError] = useState('');
   const parts = records
     .map((r) => r.part)
@@ -98,7 +270,13 @@ export function StockSearch({
   function search() {
     try {
       setError('');
+      const inventory = { source, filter, inductors, capacitors };
+      if (source === 'continuous') {
+        onRun(inventory);
+        return;
+      }
       onRun(
+        inventory,
         source === 'values'
           ? {
               kind: 'values',
@@ -112,34 +290,36 @@ export function StockSearch({
     }
   }
   return (
-    <details
-      className="row antenna-stock"
+    <fieldset
+      className="aw-search"
+      disabled={busy}
       onChange={() => {
         setError('');
         onEdit();
       }}
     >
-      <summary>Search available parts · values or S2P</summary>
-      <fieldset className="antenna-settings" disabled={busy}>
-        <label>
-          Source
-          <select
-            aria-label="Stock source"
-            value={source}
-            onChange={(e) => setSource(e.target.value as 'values' | 'library')}
-          >
-            <option value="values">Value lists</option>
-            <option value="library">S2P part library</option>
-          </select>
-        </label>
-        {source === 'values' ? (
-          <>
-            <div className="small">
-              Edit the example lists to match your stock. Package and Q estimates apply. Use S2P for
-              specific parts.
-            </div>
+      <label className="aw-choice">
+        Component search
+        <select
+          aria-label="Stock source"
+          value={source}
+          onChange={(e) => setSource(e.target.value as typeof source)}
+        >
+          <option value="values">L and C value lists (editable)</option>
+          <option value="library">Manufacturer parts from S2P</option>
+          <option value="continuous">Continuous values</option>
+        </select>
+      </label>
+      {source === 'values' ? (
+        <>
+          <details>
+            <summary>Edit available values</summary>
+            <p>
+              These example lists use the circuit’s Q and package settings. Enter values you can
+              build or use S2P for specific parts.
+            </p>
             <label>
-              L (nH)
+              Inductors (nH)
               <textarea
                 aria-label="Stock L in nH"
                 rows={2}
@@ -148,7 +328,7 @@ export function StockSearch({
               />
             </label>
             <label>
-              C (pF)
+              Capacitors (pF)
               <textarea
                 aria-label="Stock C in pF"
                 rows={2}
@@ -156,46 +336,66 @@ export function StockSearch({
                 onChange={(e) => setC(e.target.value)}
               />
             </label>
-          </>
-        ) : (
-          <>
-            <Button
-              size="sm"
-              onClick={() => {
-                onEdit();
-                usePartLibrary.getState().setOpen(true);
-              }}
-            >
-              Import or manage S2P
-            </Button>
-            <label>
-              Filter
-              <input
-                value={filter}
-                placeholder="Part numbers, separated by commas"
-                onChange={(e) => setFilter(e.target.value)}
-              />
-            </label>
-            <div className="small">
-              Inductors {parts.filter((p) => p.type === 'L').length} · Capacitors{' '}
-              {parts.filter((p) => p.type === 'C').length} in band. Check footprint and fixture. S2P
-              replaces the generic package. A different fixture uses extracted impedance.
-            </div>
-          </>
-        )}
-        <Button onClick={search} disabled={source === 'library' && !parts.length}>
-          Find best combination
-        </Button>
-        {error && (
-          <div className="danger" role="alert">
-            {error}
-          </div>
-        )}
-        <div className="small">
-          Exhaustive on the checked band. Only unfixed L and C positions vary. Preview the result
-          before applying.
+          </details>
+          <p>
+            Search every combination of the listed values. Verify tolerances and parasitics before
+            assembly.
+          </p>
+        </>
+      ) : source === 'library' ? (
+        <>
+          <Button
+            size="sm"
+            onClick={() => {
+              onEdit();
+              usePartLibrary.getState().setOpen(true);
+            }}
+          >
+            Import or manage S2P
+          </Button>
+          <label>
+            Part number filter
+            <input
+              value={filter}
+              placeholder="Separate names with commas"
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          </label>
+          <p>
+            {parts.filter((p) => p.type === 'L').length} inductors ·{' '}
+            {parts.filter((p) => p.type === 'C').length} capacitors cover the bands. Check footprint
+            and fixture. S2P replaces the package model.
+          </p>
+        </>
+      ) : (
+        <p>Find a numerical starting point. Values may need rounding to real parts.</p>
+      )}
+      <OptimizerParts busy={busy} compact />
+      {!indices.length && design.elements.some((el) => el.kind === 'part') && (
+        <p>
+          Library parts stay fixed. Choose a topology on the Network step to search those positions
+          again.
+        </p>
+      )}
+      {!tunable && indices.length > 0 && (
+        <p>Choose continuous search or release an L or C position.</p>
+      )}
+      {error && (
+        <div role="alert" className="aw-warning">
+          {error}
         </div>
-      </fieldset>
-    </details>
+      )}
+      {!busy && !offered && (
+        <div className="aw-actions">
+          <Button
+            variant="primary"
+            onClick={search}
+            disabled={!tunable || (source === 'library' && !parts.length)}
+          >
+            Optimize match
+          </Button>
+        </div>
+      )}
+    </fieldset>
   );
 }
