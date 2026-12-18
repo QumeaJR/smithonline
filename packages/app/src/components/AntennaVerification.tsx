@@ -30,6 +30,7 @@ import { fmtFrequency, fmtNum } from '../lib/format';
 import type { BenchReply } from '../workers/antennaBench.worker';
 import { AntennaPlot, type ColoredTrace } from './AntennaPlot';
 import { Bill, Performance, Scores } from './AntennaResults';
+import { MeasuredChange } from './AntennaBuildChange';
 import { AntennaMeasurementCheck } from './AntennaMeasurementCheck';
 import { AntennaTolerances } from './AntennaTolerances';
 import { SwapSummary } from './AntennaSwap';
@@ -154,6 +155,9 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
   }));
   const [comparison, compare] = useState<Design | null>(null);
   const checking = comparison === design;
+  const [against, setAgainst] = useState('');
+  const otherBuilds = study.conditions.filter((c) => c.enabled && c.built && c.name !== build.name);
+  const previous = otherBuilds.find((c) => c.name === against) ?? otherBuilds.at(-1);
   const [confirmed, confirm] = useState(false);
   const [models, setModels] = useState<Record<number, LibraryPart | undefined>>({});
   const stock = usePartLibrary((s) => s.parts);
@@ -293,6 +297,23 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
           </select>
         </label>
       )}
+      {previous && !checking && (
+        <section className="bench-delta">
+          {otherBuilds.length > 1 ? (
+            <label className="aw-choice">
+              Compare with
+              <select value={previous.name} onChange={(e) => setAgainst(e.target.value)}>
+                {otherBuilds.map((c) => (
+                  <option key={c.name}>{c.name}</option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <small>Reference · {previous.name}</small>
+          )}
+          <MeasuredChange build={build} reference={previous} bands={bands} />
+        </section>
+      )}
       {measured && values && f !== undefined ? (
         <div className="bench-reading" role="status">
           <div className="antenna-line">
@@ -340,7 +361,13 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
       )}
       <div ref={receipt} className="bench-receipt">
         {checking && (
-          <AntennaMeasurementCheck design={design} build={build} close={() => compare(null)} />
+          <AntennaMeasurementCheck
+            name={against || previous?.name || ''}
+            select={setAgainst}
+            design={design}
+            build={build}
+            close={() => compare(null)}
+          />
         )}
         {result && current && (
           <SwapSummary

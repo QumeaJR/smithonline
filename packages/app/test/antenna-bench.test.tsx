@@ -330,3 +330,84 @@ it('allows comparison of a partial measurement but never claims complete coverag
   fireEvent.click(screen.getByRole('button', { name: 'Close check' }));
   expect(screen.queryByLabelText('Inspect S11 error')).toBeNull();
 });
+
+it('compares actual sweeps before confirmation, independent of any fitted values', () => {
+  const d = design();
+  const study = d.antennas!;
+  const other = { ...study.conditions[2]!, name: 'third.s1p' };
+  const conditions = [...study.conditions, other];
+  state().init(linkAntenna(d, { ...study, conditions }));
+  render(<BandOptimizer />);
+  expect(checkButton().disabled).toBe(true);
+  const reference = screen.getByLabelText<HTMLSelectElement>('Compare with');
+  expect(reference.value).toBe('second.s1p');
+  expect(screen.getByText('Measured peak VSWR')).toBeTruthy();
+  expect(screen.getByText('0.000')).toBeTruthy();
+  fireEvent.change(reference, { target: { value: 'first.s1p' } });
+  expect(screen.getByText(/Lower peak/)).toBeTruthy();
+  fireEvent.change(fitted(), { target: { value: '100' } });
+  expect(screen.getByText(/Lower peak/)).toBeTruthy();
+  expect(state().design.antennas!.conditions).toEqual(conditions);
+});
+
+it('links explicitly, keeps the limit on recompute and separates choices by measurement', async () => {
+  measurementWorker();
+  const d = design();
+  const study = d.antennas!;
+  const conditions = study.conditions.map((c) =>
+    c.built
+      ? {
+          ...c,
+          fitted: identify([{ kind: 'L', orientation: 'series', value: 7e-9 }]),
+          tolerances: [{ index: 0, unit: 'nH' as const, fitted: 0.5, replacement: 0 }],
+        }
+      : c,
+  );
+  state().init(linkAntenna(d, { ...study, conditions }));
+  render(<BandOptimizer />);
+  confirm();
+  fireEvent.click(checkButton());
+  const saved = state().design;
+  await screen.findByText(/9 cases/);
+  const limit = () => screen.getByLabelText<HTMLInputElement>('Allowed peak |ΔΓ|');
+  fireEvent.change(limit(), { target: { value: '0.005' } });
+  const same = () => screen.getByLabelText<HTMLInputElement>('Same part #1 Series L');
+  expect(same().checked).toBe(false);
+  fireEvent.click(same());
+  await screen.findByText(/3 cases/);
+  expect(limit().value).toBe('0.005');
+  expect(same().checked).toBe(true);
+  const reference = screen.getByLabelText<HTMLSelectElement>('Reference measurement');
+  fireEvent.change(reference, { target: { value: 'bare.s1p' } });
+  await screen.findByText(/3 cases/);
+  expect(screen.queryByLabelText('Same part #1 Series L')).toBeNull();
+  expect(screen.queryByText('Measured peak VSWR')).toBeNull();
+  fireEvent.change(reference, { target: { value: 'first.s1p' } });
+  await screen.findByText(/3 cases/);
+  expect(same().checked).toBe(true);
+  fireEvent.click(same());
+  await screen.findByText(/9 cases/);
+  expect(state().design).toBe(saved);
+});
+
+it('explains conflicting part tolerances instead of allowing a silent override', async () => {
+  measurementWorker();
+  const d = design();
+  const study = d.antennas!;
+  const conditions = study.conditions.map((c, i) =>
+    c.built
+      ? {
+          ...c,
+          fitted: identify([{ kind: 'L', orientation: 'series', value: 7e-9 }]),
+          tolerances: [{ index: 0, unit: '%' as const, fitted: i === 1 ? 2 : 5, replacement: 0 }],
+        }
+      : c,
+  );
+  state().init(linkAntenna(d, { ...study, conditions }));
+  render(<BandOptimizer />);
+  confirm();
+  fireEvent.click(checkButton());
+  await screen.findByText(/9 cases/);
+  expect(screen.getByText(/Fitted tolerances differ/)).toBeTruthy();
+  expect(screen.queryByLabelText('Same part #1 Series L')).toBeNull();
+});

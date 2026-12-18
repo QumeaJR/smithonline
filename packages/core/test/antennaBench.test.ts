@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import {
   checkAntennaMeasurements,
+  measuredBuildPeaks,
+  sharedPartOptions,
   checkAntennaSwap,
   compareAntennaBuild,
   complex,
@@ -463,4 +465,115 @@ it('refuses the same scan, double application, unsafe inversion and excessive co
       build: { ...bareCheck.build, tolerances: network.map((_, index) => ({ ...tol, index })) },
     }),
   ).toThrow(/Too many/);
+});
+
+it('compares two measured peaks at their own frequencies in one real VNA reference', () => {
+  const a = scan('reference', 75, () => complex(50));
+  const b = scan('selected', 50, () => complex(50));
+  const f = 957123456;
+  const reference = {
+    ...a,
+    points: [a.points[0]!, { frequency: f, gamma: zToGamma(complex(150), 75) }, a.points.at(-1)!],
+  };
+  const current = {
+    ...b,
+    points: [
+      b.points[0]!,
+      { frequency: 1001234567, gamma: zToGamma(complex(25), 50) },
+      b.points.at(-1)!,
+    ],
+  };
+  const [pair] = measuredBuildPeaks(reference, current, [band]);
+  expect(pair!.reference.frequency).toBe(f);
+  expect(pair!.reference.vswr).toBeCloseTo(3, 11);
+  expect(pair!.build.frequency).toBe(1001234567);
+  expect(pair!.build.vswr).toBeCloseTo(2, 11);
+  expect(measuredBuildPeaks(a, b, [band])[0]!.reference.vswr).toBeCloseTo(1, 11);
+  expect(() => measuredBuildPeaks({ ...a, built: false }, b, [band])).toThrow(/populated/);
+  expect(() => measuredBuildPeaks(a, b, [{ ...band, stop: 2e9 }])).toThrow();
+});
+
+const seriesScan = (name: string, n: number) => ({
+  ...scan(name, 50, (f) => complex(50, 2 * Math.PI * f * n * 1e-9)),
+  tolerances: [tol],
+});
+const sameInductor = {
+  build: seriesScan('selected', 6),
+  reference: seriesScan('prior', 4),
+  network: series.network,
+  referenceNetwork: series.network,
+  bands: [band],
+};
+
+it('cannot explain a changed load by changing a part that stayed soldered in', () => {
+  // An independent fit can explain the extra +jω·2 nH with 3 nH and 5 nH.
+  // Reusing the same inductor cancels the de-embedding exactly at each f.
+  const free = checkAntennaMeasurements(sameInductor);
+  expect(free.cases).toBe(9);
+  expect(free.best.peak).toBeLessThan(1e-6);
+  const linked = checkAntennaMeasurements({ ...sameInductor, sharedIndices: [0] });
+  expect(linked.cases).toBe(3);
+  expect(linked.best.referenceValues).toEqual(linked.best.buildValues);
+  const w = 2 * Math.PI * band.stop * 1e-9;
+  const expected = (100 * 2 * w) / (Math.hypot(100, 6 * w) * Math.hypot(100, 4 * w));
+  expect(linked.best.peak).toBeCloseTo(expected, 11);
+  expect(linked.best.peak).toBeCloseTo(free.nominal.peak, 11);
+  expect(linked.magnitudeFloor).toBeGreaterThan(0.1);
+});
+
+it('shares a single known fitted limit in either direction and recognizes equivalent units', () => {
+  const alt = {
+    ...sameInductor.reference,
+    tolerances: [{ ...tol, unit: '%' as const, fitted: 25 }],
+  };
+  for (const args of [
+    { reference: alt },
+    { reference: { ...alt, tolerances: [] } },
+    { build: { ...sameInductor.build, tolerances: [] } },
+  ]) {
+    const a = { ...sameInductor, ...args, sharedIndices: [0] };
+    expect(sharedPartOptions(a)).toMatchObject([{ index: 0, conflict: false }]);
+    const out = checkAntennaMeasurements(a);
+    expect(out.cases).toBe(3);
+    expect(out.best.peak).toBeGreaterThan(0.1);
+    expect(out.best.referenceValues).toHaveLength(1);
+    expect(out.best.referenceValues).toEqual(out.best.buildValues);
+  }
+});
+
+it('links one shunt C across scans while the changed series L remains independent', () => {
+  const limits = [
+    { ...tol, unit: 'pF' as const, fitted: 0.1 },
+    { ...tol, index: 1, fitted: 0.3 },
+  ];
+  const a = {
+    build: { ...req.build, tolerances: limits },
+    reference: { ...scan('earlier', 50, (f) => input(f, 1e-12, 3e-9)), tolerances: limits },
+    network: req.network,
+    referenceNetwork: lc(1e-12, 3e-9),
+    bands: req.bands,
+  };
+  expect(sharedPartOptions(a).map((o) => o.index)).toEqual([0]);
+  const out = checkAntennaMeasurements({ ...a, sharedIndices: [0] });
+  expect(out.cases).toBe(27);
+  expect(out.best.peak).toBeLessThan(1e-6);
+  expect(out.best.buildValues[0]).toEqual(out.best.referenceValues[0]);
+});
+
+it('rejects invalid links and conflicting tolerances instead of silently dropping constraints', () => {
+  const bad = { ...sameInductor.reference, tolerances: [{ ...tol, fitted: 0.5 }] };
+  const linked = { ...sameInductor, sharedIndices: [0] };
+  expect(sharedPartOptions({ ...linked, reference: bad })[0]!.conflict).toBe(true);
+  const el = { kind: 'L', orientation: 'series', value: 4e-9 } as const;
+  for (const args of [
+    { ...linked, reference: bad },
+    { ...linked, sharedIndices: [0, 0] },
+    { ...linked, sharedIndices: [1] },
+    { ...linked, network: [{ ...el, orientation: 'shunt' as const }] },
+    { ...linked, network: [{ ...el, value: 5e-9 }] },
+    { ...linked, network: [{ ...el, q: 40 }] },
+    { ...linked, network: [{ ...el, parasitics: { esr: 0.3 } }] },
+    { ...linked, network: [{ ...el, package: '0402' as const }] },
+  ])
+    expect(() => checkAntennaMeasurements(args)).toThrow(/shared part/);
 });

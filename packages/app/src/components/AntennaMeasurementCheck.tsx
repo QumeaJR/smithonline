@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   AntennaBand,
   AntennaCondition,
@@ -11,16 +11,24 @@ import { resolveFitted } from '../lib/antennaBench';
 import { bandName, buildBands, problem } from '../lib/antennaWorkflow';
 import { fmtFrequency, fmtNum, fmtSig } from '../lib/format';
 import type { CheckReply } from '../workers/antennaCheck.worker';
+import { MeasuredChange, FittedChange } from './AntennaBuildChange';
 import { Button } from './ui/Button';
 
 interface Props {
   design: Design;
   build: AntennaCondition;
 }
-export function AntennaMeasurementCheck({ design, build, close }: Props & { close: () => void }) {
+const none: readonly number[] = [];
+export function AntennaMeasurementCheck({
+  design,
+  build,
+  close,
+  name,
+  select,
+}: Props & { close: () => void; name: string; select: (name: string) => void }) {
   const others = design.antennas!.conditions.filter((c) => c.enabled && c.name !== build.name);
   const references = others.filter((c) => !c.built || c.fitted);
-  const [name, select] = useState('');
+  const [links, setLinks] = useState(new Map<string, readonly number[]>());
   const reference =
     references.find((c) => c.name === name) ??
     references.filter((c) => c.built).at(-1) ??
@@ -60,21 +68,40 @@ export function AntennaMeasurementCheck({ design, build, close }: Props & { clos
           check.
         </small>
       )}
-      <Comparison key={reference.name} design={design} build={build} reference={reference} />
+      <Comparison
+        key={reference.name}
+        design={design}
+        build={build}
+        reference={reference}
+        shared={links.get(reference.name) ?? none}
+        onLink={(index, linked) =>
+          setLinks((prev) => {
+            const old = prev.get(reference.name) ?? none;
+            return new Map(prev).set(
+              reference.name,
+              linked ? [...old, index] : old.filter((i) => i !== index),
+            );
+          })
+        }
+      />
     </section>
   );
 }
 
-function Comparison({ design, build, reference }: Props & { reference: AntennaCondition }) {
-  const [reply, setReply] = useState<(CheckReply & { bands: AntennaBand[] }) | null>(null);
+function Comparison({
+  design,
+  build,
+  reference,
+  shared,
+  onLink,
+}: Props & {
+  reference: AntennaCondition;
+  shared: readonly number[];
+  onLink: (index: number, linked: boolean) => void;
+}) {
+  const [field, edit] = useState('');
   const selected = design.antennas!.bands!;
-  useEffect(() => {
-    let worker: Worker | undefined;
-    let live = true;
-    const finish = (message: CheckReply, bands: AntennaBand[] = []) => {
-      worker?.terminate();
-      if (live) setReply({ ...message, bands });
-    };
+  const prepared = useMemo(() => {
     try {
       const bands = buildBands(reference, buildBands(build, selected));
       const resolve = (c: AntennaCondition) =>
@@ -85,11 +112,58 @@ function Comparison({ design, build, reference }: Props & { reference: AntennaCo
         network: resolve(build),
         referenceNetwork: reference.built ? resolve(reference) : [],
         bands,
+        sharedIndices: shared,
       };
+      return { request, bands };
+    } catch (e) {
+      return { error: problem(e) };
+    }
+  }, [design, build, reference, selected, shared]);
+  if (!prepared.request)
+    return (
+      <p role="alert" className="aw-warning">
+        {prepared.error}
+      </p>
+    );
+  return (
+    <>
+      {prepared.bands.length < selected.length && (
+        <p className="aw-warning">
+          Partial comparison · {prepared.bands.length} of {selected.length} bands have complete,
+          usable data in both scans.
+        </p>
+      )}
+      {reference.built && (
+        <MeasuredChange build={build} reference={reference} bands={prepared.bands} />
+      )}
+      <FittedChange request={prepared.request} onLink={onLink} />
+      <ModelCheck key={shared.join(',')} request={prepared.request} field={field} edit={edit} />
+    </>
+  );
+}
+
+function ModelCheck({
+  request,
+  field,
+  edit,
+}: {
+  request: MeasurementCheckRequest;
+  field: string;
+  edit: (value: string) => void;
+}) {
+  const [reply, setReply] = useState<CheckReply | null>(null);
+  useEffect(() => {
+    let worker: Worker | undefined;
+    let live = true;
+    const finish = (message: CheckReply) => {
+      worker?.terminate();
+      if (live) setReply(message);
+    };
+    try {
       worker = new Worker(new URL('../workers/antennaCheck.worker.ts', import.meta.url), {
         type: 'module',
       });
-      worker.onmessage = ({ data }: MessageEvent<CheckReply>) => finish(data, bands);
+      worker.onmessage = ({ data }: MessageEvent<CheckReply>) => finish(data);
       worker.onerror = () =>
         finish({ error: 'Measurement check failed to load. Refresh and try again.' });
       worker.postMessage(request);
@@ -100,7 +174,7 @@ function Comparison({ design, build, reference }: Props & { reference: AntennaCo
       live = false;
       worker?.terminate();
     };
-  }, [design, build, reference, selected]);
+  }, [request]);
   if (!reply) return <p role="status">Comparing measurements…</p>;
   if ('error' in reply)
     return (
@@ -109,15 +183,13 @@ function Comparison({ design, build, reference }: Props & { reference: AntennaCo
       </p>
     );
   return (
-    <>
-      {reply.bands.length < selected.length && (
-        <p className="aw-warning">
-          Partial comparison · {reply.bands.length} of {selected.length} bands have complete, usable
-          data in both scans.
-        </p>
-      )}
-      <CheckReadout bands={reply.bands} result={reply.result} z0={build.z0} />
-    </>
+    <CheckReadout
+      bands={request.bands}
+      result={reply.result}
+      z0={request.build.z0}
+      field={field}
+      edit={edit}
+    />
   );
 }
 
@@ -138,16 +210,19 @@ function CheckReadout({
   result,
   bands,
   z0,
+  field,
+  edit,
 }: {
+  field: string;
+  edit: (value: string) => void;
   result: MeasurementCheck;
-  bands: AntennaBand[];
+  bands: readonly AntennaBand[];
   z0: number;
 }) {
   const { best, nominal, cases, magnitudeFloor } = result;
   const [index, choose] = useState(() =>
     bands.findIndex((b) => best.frequency >= b.start && best.frequency <= b.stop),
   );
-  const [field, edit] = useState('');
   const limit = field.trim() ? Number(field) : null;
   const valid = limit !== null && limit >= 0 && limit <= 2;
   const fails = valid && best.peak > limit + 1e-12;
@@ -178,8 +253,8 @@ function CheckReadout({
           {best.referenceValues.length > 0 && <div>Reference · {values(best.referenceValues)}</div>}
           {best.buildValues.length > 0 && <div>Selected build · {values(best.buildValues)}</div>}
           <small>
-            Fitted parts vary independently between scans at low, nominal and high values. All other
-            values stay nominal. The actual parts may differ.
+            Linked positions use the same value in both scans. Other fitted tolerances vary
+            independently. The actual parts may differ.
           </small>
         </details>
       )}

@@ -228,13 +228,17 @@ function score(traces: readonly AntennaTrace[]): BenchScore {
   };
 }
 
+function spreadSI(value: number, unit: BenchTolerance['unit'], limit: number) {
+  return limit * (unit === '%' ? value / 100 : unit === 'pF' ? 1e-12 : 1e-9);
+}
+
 function variation(
   el: Element,
   row: BenchTolerance | undefined,
   which: 'fitted' | 'replacement',
 ): Element[] {
   if (!row?.[which] || (el.kind !== 'L' && el.kind !== 'C')) return [el];
-  const delta = row[which] * (row.unit === '%' ? el.value / 100 : row.unit === 'pF' ? 1e-12 : 1e-9);
+  const delta = spreadSI(el.value, row.unit, row[which]);
   if (!(delta > 0 && el.value > delta && Number.isFinite(el.value + delta)))
     throw new Error('Tolerance must leave a positive value at #' + (row.index + 1) + '.');
   return [el, { ...el, value: el.value - delta }, { ...el, value: el.value + delta }];
@@ -503,7 +507,47 @@ export function checkAntennaSwap(
   return { discrepancy, baseline: predict(network), swap: predict(test) };
 }
 
+/** Both scans describe the radio port. Normalize at the selected VNA reference
+ * before comparing. The two peaks can occur at different frequencies. */
+export function measuredBuildPeaks(
+  reference: AntennaCondition,
+  build: AntennaCondition,
+  bands: readonly AntennaBand[],
+) {
+  const grid = antennaGrid(
+    {
+      conditions: [
+        ...observed(reference, bands, 0).conditions,
+        ...observed(build, bands, 0).conditions,
+      ],
+      bands,
+      goal: 'vswr',
+    },
+    true,
+  );
+  return bands.map((band) => {
+    const peak = (scan: AntennaCondition) => {
+      let worst = 0,
+        frequency = 0;
+      for (const { frequency: f } of grid) {
+        if (f < band.start || f > band.stop) continue;
+        const g = cabs(zToGamma(antennaZAt(scan, f), build.z0));
+        if (!(g < 1)) throw new Error('Check passivity in the selected reference.');
+        const value = vswr(g);
+        if (value > worst) {
+          worst = value;
+          frequency = f;
+        }
+      }
+      return { vswr: worst, frequency };
+    };
+    return { band, reference: peak(reference), build: peak(build) };
+  });
+}
+
 export interface MeasurementCheckRequest {
+  /** Zero-based slots confirmed to be the same physical parts on both scans. */
+  sharedIndices?: readonly number[];
   /** Radio-side scan to predict. Both networks include package and board effects. */
   build: AntennaCondition;
   network: readonly Element[];
@@ -511,6 +555,63 @@ export interface MeasurementCheckRequest {
   reference: AntennaCondition;
   referenceNetwork: readonly Element[];
   bands: readonly AntennaBand[];
+}
+
+/** Only offer the same physical L/C for matching slots, values, orientation,
+ * package and loss model. The user must still confirm it stayed on the board. */
+export function sharedPartOptions({
+  build,
+  reference,
+  network,
+  referenceNetwork,
+}: MeasurementCheckRequest) {
+  if (!reference.built || !build.built || network.length !== referenceNetwork.length) return [];
+  const rows = benchTolerances(build.tolerances, network);
+  const prior = benchTolerances(reference.tolerances, referenceNetwork);
+  return network.flatMap((el, index) => {
+    const other = referenceNetwork[index]!;
+    if (
+      (el.kind !== 'L' && el.kind !== 'C') ||
+      el.kind !== other.kind ||
+      el.orientation !== other.orientation ||
+      el.package !== other.package ||
+      (el.q || Infinity) !== (other.q || Infinity) ||
+      (el.parasitics?.esr ?? 0) !== (other.parasitics?.esr ?? 0) ||
+      (el.parasitics?.esl ?? 0) !== (other.parasitics?.esl ?? 0) ||
+      (el.parasitics?.cp ?? 0) !== (other.parasitics?.cp ?? 0) ||
+      Math.abs(el.value - other.value) > 1e-12 * el.value
+    )
+      return [];
+    const a = rows.find((r) => r.index === index && r.fitted);
+    const b = prior.find((r) => r.index === index && r.fitted);
+    if (!a && !b) return [];
+    const delta = (r: BenchTolerance) => spreadSI(el.value, r.unit, r.fitted);
+    const limit = a ?? b!;
+    const conflict = !!(a && b && Math.abs(delta(a) - delta(b)) > 1e-12 * delta(a));
+    return [{ index, limit, conflict }];
+  });
+}
+
+function linkedRows(req: MeasurementCheckRequest) {
+  const { build, reference, network, referenceNetwork, sharedIndices = [] } = req;
+  const rows = benchTolerances(build.tolerances, network);
+  const otherRows = benchTolerances(reference.tolerances, referenceNetwork);
+  if (!sharedIndices.length) return { rows, otherRows, freeRows: rows };
+  const options = sharedPartOptions(req);
+  const linked = new Set<number>();
+  for (const index of sharedIndices) {
+    const option = options.find((o) => o.index === index);
+    if (!option || option.conflict || linked.has(index))
+      throw new Error('Check the position, nominal value and fitted limits of each shared part.');
+    linked.add(index);
+    // A single known tolerance applies to both measurements of this part.
+    for (const list of [rows, otherRows]) {
+      const i = list.findIndex((r) => r.index === index);
+      if (i < 0) list.push(option.limit);
+      else list[i] = option.limit;
+    }
+  }
+  return { rows, otherRows, freeRows: rows.filter((r) => !linked.has(r.index)) };
 }
 
 interface SampledValue {
@@ -564,9 +665,9 @@ export function checkAntennaMeasurements(req: MeasurementCheckRequest): Measurem
   const frequencies = [
     ...new Set([...antennaGrid(study, true), ...antennaGrid(input, true)].map((p) => p.frequency)),
   ].sort((a, b) => a - b);
-  const rows = benchTolerances(build.tolerances, network);
-  const otherRows = benchTolerances(reference.tolerances, referenceNetwork);
-  const cases = fittedCount(rows) * fittedCount(otherRows);
+  const { rows, otherRows, freeRows } = linkedRows(req);
+  const shared = req.sharedIndices ?? [];
+  const cases = fittedCount(freeRows) * fittedCount(otherRows);
   if (cases * frequencies.length > 6e6)
     throw new Error(
       'Too many combinations for these scans. Reduce the number of fitted tolerances.',
@@ -574,10 +675,10 @@ export function checkAntennaMeasurements(req: MeasurementCheckRequest): Measurem
   const observedZ = frequencies.map((f) => antennaZAt(build, f));
   const actual = observedZ.map((z) => zToGamma(z, build.z0));
   const prior = frequencies.map((f) => antennaZAt(reference, f));
-  const boards = fittedBoards(network, rows);
+  const boards = fittedBoards(network, freeRows);
   // Reject an unsafe model explicitly. Dropping inconvenient corners would
   // make the set of tested component assignments ambiguous.
-  for (const board of boards) {
+  for (const board of shared.length ? fittedBoards(network, rows) : boards) {
     for (const [i, f] of frequencies.entries()) recoverAntennaAt(board, observedZ[i]!, f, build.z0);
   }
   let nominal: MeasurementFit | undefined;
@@ -587,7 +688,14 @@ export function checkAntennaMeasurements(req: MeasurementCheckRequest): Measurem
     const loads = reference.built
       ? frequencies.map((f, i) => recoverAntennaAt(other, prior[i]!, f, reference.z0).z)
       : prior;
-    for (const board of boards) {
+    for (const base of boards) {
+      const board = shared.length ? base.slice() : base;
+      for (const index of shared) {
+        const el = board[index]!,
+          prior = other[index]!;
+        if ((el.kind === 'L' || el.kind === 'C') && el.kind === prior.kind)
+          board[index] = { ...el, value: prior.value };
+      }
       let peak = -1,
         frequency = 0,
         magnitude = 0;
