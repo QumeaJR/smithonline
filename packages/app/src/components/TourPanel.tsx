@@ -103,6 +103,7 @@ export function TourPanel({ mode = 'panel', overlay = false }: TourPanelProps) {
   const tour = useTourStore((s) => s.tour);
   const step = useTourStore((s) => s.step);
   const missing = useTourStore((s) => s.missing);
+  const loadOnChart = useDesignStore((s) => s.view === 'chart' && s.chart.measuredLoad);
   const matchJob = useJobs((s) => s.jobs.match);
   const toleranceJob = useJobs((s) => s.jobs.montecarlo);
   const seen = useTourStore((s) => s.seen);
@@ -162,9 +163,12 @@ export function TourPanel({ mode = 'panel', overlay = false }: TourPanelProps) {
           ? toleranceJob
           : null;
     const waiting = job && !done ? job : null;
-    const lost = missing && current.anchor !== undefined && !done && !waiting;
+    // Showing the fitted load on the chart intentionally puts the Numbers
+    // panel away on a phone. Leave the chart exposed until the user goes on.
+    const viewingLoad = current.anchor === 'numbers.loadModel' && loadOnChart && missing;
+    const lost = missing && current.anchor !== undefined && !done && !waiting && !viewingLoad;
     // A step that is done offers no doIt any more (its effect is there); Next goes on.
-    const action = done || waiting ? null : stepAction(current, lost, design);
+    const action = done || waiting || viewingLoad ? null : stepAction(current, lost, design);
     const snapshot = tourSnapshot(seen, entryDesign ?? undefined);
     const text = waiting
       ? 'Running. ' + waiting.label + '. Results will appear here when ready.'
@@ -212,6 +216,11 @@ export function TourPanel({ mode = 'panel', overlay = false }: TourPanelProps) {
           {overlay && backButton(back, step)}
           {headButtons && actionButton}
           {headButtons && nextButton}
+          {headButtons && last && chain && (
+            <button className="btn quiet" onClick={() => finish(false)}>
+              Done
+            </button>
+          )}
           {closeButton}
         </div>
       );

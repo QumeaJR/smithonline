@@ -387,3 +387,18 @@ it('shows progress instead of asking the user to locate a running search', async
     act(() => useJobs.setState({ jobs: {} }));
   }
 });
+
+it('keeps Done beside the next workflow when the phone sheet covers the narration', async () => {
+  await renderApp(390, 844);
+  act(() => T().startWorkflow('real-parts'));
+  const w = T().tour;
+  if (!isWorkflow(w)) throw new Error('no workflow');
+  act(() => {
+    useTourStore.setState({ step: workflowSteps(w).length - 1 });
+    useShell.getState().setDetent('peek');
+  });
+  const head = document.querySelector('.tour-peek') as HTMLElement;
+  expect(within(head).getByRole('button', { name: /Next: Measure/ })).toBeTruthy();
+  fireEvent.click(within(head).getByRole('button', { name: 'Done' }));
+  expect(T().completed.has('real-parts')).toBe(true);
+});

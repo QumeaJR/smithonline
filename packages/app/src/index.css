@@ -6912,3 +6912,14 @@ body:has(.tour-overlay-head) .sheet.full {
     display: none;
   }
 }
+
+/* The normal peek holds one row. A guided step can wrap its actions onto a
+   second row, especially the choice to finish or continue to another workflow. */
+.panel-sheet.detent-peek:not(.dragging):has(.tour-peek) {
+  height: auto;
+  min-height: calc(64px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.panel-sheet.detent-peek:not(.dragging):has(.tour-peek) .panel-sheet-body {
+  display: none;
+}
