@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { usePartLibrary } from '../src/store/usePartLibrary';
 import { partKey, SYNTHETIC_PARTS, syntheticPart } from '@smithonline/core';
-import { complex, suggestAntennaSwaps, zToGamma, type BenchRequest } from '@smithonline/core';
+import {
+  checkAntennaMeasurements,
+  type MeasurementCheckRequest,
+  complex,
+  suggestAntennaSwaps,
+  zToGamma,
+  type BenchRequest,
+} from '@smithonline/core';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BandOptimizer } from '../src/components/BandOptimizer';
@@ -242,4 +249,84 @@ it('rejects invalid percentages before saving and refuses malformed project limi
     },
   };
   expect('value' in designFromJsonFile(designFileText(bad))).toBe(false);
+});
+
+function measurementWorker() {
+  vi.stubGlobal(
+    'Worker',
+    class {
+      onmessage?: (e: unknown) => void;
+      postMessage(data: MeasurementCheckRequest) {
+        const result = checkAntennaMeasurements(data);
+        queueMicrotask(() => this.onmessage?.({ data: { result } }));
+      }
+      terminate() {}
+    },
+  );
+}
+const checkButton = () =>
+  screen.getByRole<HTMLButtonElement>('button', { name: 'Check measurements' });
+
+it('checks held parts without a swap search, updates the verdict and discards stale comparisons', async () => {
+  measurementWorker();
+  const d = design();
+  state().init(d);
+  render(<BandOptimizer />);
+  expect(checkButton().disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText('Hold #1 Series L'));
+  fireEvent.change(screen.getByLabelText('Fitted tolerance #1 Series L'), {
+    target: { value: '0.2' },
+  });
+  confirm();
+  fireEvent.click(checkButton());
+  const limit = await screen.findByLabelText<HTMLInputElement>('Allowed peak |ΔΓ|');
+  expect(limit.value).toBe('');
+  const reference = screen.getByLabelText<HTMLSelectElement>('Reference measurement');
+  expect(reference.value).toBe('first.s1p');
+  expect(state().design.elements).toEqual(d.elements);
+  expect(state().design.antennas!.conditions[2]!.tolerances).toMatchObject([
+    { index: 0, fitted: 0.2, replacement: 0 },
+  ]);
+  fireEvent.change(limit, { target: { value: '0.001' } });
+  expect(screen.getByText(/No tested case meets/)).toBeTruthy();
+  fireEvent.change(limit, { target: { value: '2' } });
+  expect(screen.getByText(/Nominal parts meet/)).toBeTruthy();
+  fireEvent.change(limit, { target: { value: '2.1' } });
+  expect(screen.getByText(/difference from 0 to 2/)).toBeTruthy();
+  fireEvent.change(reference, { target: { value: 'bare.s1p' } });
+  const cursor = await screen.findByLabelText<HTMLInputElement>('Inspect S11 error');
+  expect(screen.getByText(/The bare scan/)).toBeTruthy();
+  const previous = cursor.value;
+  fireEvent.keyDown(cursor, { key: 'ArrowLeft' });
+  expect(cursor.value).not.toBe(previous);
+  fireEvent.click(screen.getByRole('button', { name: 'Go to peak' }));
+  expect(cursor.value).toBe(previous);
+  fireEvent.change(fitted(), { target: { value: '6' } });
+  expect(screen.queryByLabelText('Inspect S11 error')).toBeNull();
+  expect(checkButton().disabled).toBe(true);
+});
+
+it('allows comparison of a partial measurement but never claims complete coverage', async () => {
+  measurementWorker();
+  const d = design();
+  const study = d.antennas!;
+  state().init(
+    linkAntenna(d, {
+      ...study,
+      conditions: study.conditions.map((c) =>
+        c.name === 'second.s1p' ? { ...c, points: c.points.slice(0, 2) } : c,
+      ),
+      bands: [
+        { start: 950e6, stop: 980e6 },
+        { start: 1010e6, stop: 1040e6 },
+      ],
+    }),
+  );
+  render(<BandOptimizer />);
+  confirm();
+  fireEvent.click(checkButton());
+  await screen.findByText(/Partial comparison · 1 of 2/);
+  expect(screen.queryByText('Suggest component changes')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Close check' }));
+  expect(screen.queryByLabelText('Inspect S11 error')).toBeNull();
 });

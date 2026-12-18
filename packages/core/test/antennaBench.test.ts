@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import {
+  checkAntennaMeasurements,
   checkAntennaSwap,
   compareAntennaBuild,
   complex,
@@ -350,4 +351,116 @@ it('pairs each lossy case with its own delivered power and refuses a non-passive
   // The nominal 4 nH and low 3 nH cases still leave a positive resistance.
   const build = { ...args.build, ...scan('low resistance', 50, () => complex(3, 0)) };
   expect(() => suggestAntennaSwaps({ ...args, build })).toThrow(/non-passive/);
+});
+
+const bareCheck = {
+  reference: scan('bare', 75, () => complex(50), false),
+  referenceNetwork: [],
+  build: scan('current', 50, () => complex(50)),
+  network: [],
+  bands: [band],
+};
+
+it('keeps a matched 50 ohm load at zero error across different file references', () => {
+  const a = checkAntennaMeasurements(bareCheck);
+  expect(a.cases).toBe(1);
+  expect(a.nominal.peak).toBeLessThan(1e-14);
+  expect(a.magnitudeFloor).toBeLessThan(1e-14);
+  expect(a.frequencies).toHaveLength(401);
+});
+
+it('separates phase disagreement from the residual that a matched port delay cannot fix', () => {
+  const args = { ...bareCheck, build: scan('current', 50, () => complex(25)) };
+  const phase = checkAntennaMeasurements({
+    ...args,
+    reference: scan('bare', 75, () => complex(100), false),
+  });
+  expect(phase.best.peak).toBeCloseTo(2 / 3, 13);
+  expect(phase.magnitudeFloor).toBeCloseTo(0, 13);
+  const both = checkAntennaMeasurements({
+    ...args,
+    reference: scan('bare', 75, () => complex(150), false),
+  });
+  expect(both.nominal.peak).toBeCloseTo(5 / 6, 13);
+  expect(both.magnitudeFloor).toBeCloseTo(1 / 6, 13);
+});
+
+it('includes off-grid reference and measured peaks in the same complex comparison', () => {
+  const f = 992345678;
+  const spike = (name: string, built: boolean) => {
+    const a = scan(name, 50, () => complex(50), built);
+    return {
+      ...a,
+      points: [a.points[0]!, { frequency: f, gamma: complex(0.1, -0.3) }, a.points.at(-1)!],
+    };
+  };
+  for (const args of [{ build: spike('current', true) }, { reference: spike('bare', false) }]) {
+    const out = checkAntennaMeasurements({ ...bareCheck, ...args });
+    expect(out.nominal.frequency).toBe(f);
+    expect(out.best.peak).toBeCloseTo(Math.sqrt(0.1), 13);
+  }
+});
+
+it('recovers an earlier fitted board and varies each installed part independently of replacement stock', () => {
+  const board = (name: string, n: number, z0: number) => ({
+    ...scan(name, z0, (f) => complex(50, 2 * Math.PI * f * n * 1e-9)),
+    tolerances: [{ ...tol, replacement: 25 }],
+  });
+  const out = checkAntennaMeasurements({
+    ...bareCheck,
+    reference: board('prior', 2, 75),
+    referenceNetwork: [{ kind: 'L', orientation: 'series', value: 3e-9 }],
+    build: board('current', 5, 50),
+    network: series.network,
+  });
+  expect(out.cases).toBe(9);
+  expect(out.nominal.peak).toBeGreaterThan(0.1);
+  expect(out.best.peak).toBeLessThan(1e-6);
+  expect(out.best.referenceValues[0]!.value * 1e9).toBeCloseTo(2, 10);
+  expect(out.best.buildValues[0]!.value * 1e9).toBeCloseTo(5, 10);
+});
+
+it('uses one fixed part across bands even when the separate bands each have a perfect fit', () => {
+  const bands = [
+    { start: band.start, stop: 970e6 },
+    { start: 1020e6, stop: band.stop },
+  ];
+  const input = {
+    ...bareCheck,
+    network: series.network,
+    bands,
+    build: {
+      ...scan('current', 50, (f) => complex(50, 2 * Math.PI * f * (f < 1e9 ? 3 : 5) * 1e-9)),
+      tolerances: [tol],
+    },
+  };
+  const out = checkAntennaMeasurements(input);
+  expect(out.best.peak).toBeGreaterThan(0.05);
+  expect(out.best.buildValues[0]!.value).toBe(4e-9);
+  for (const b of bands)
+    expect(checkAntennaMeasurements({ ...input, bands: [b] }).best.peak).toBeLessThan(1e-6);
+});
+
+it('refuses the same scan, double application, unsafe inversion and excessive combinations', () => {
+  expect(() => checkAntennaMeasurements({ ...bareCheck, reference: bareCheck.build })).toThrow(
+    /different/,
+  );
+  expect(() =>
+    checkAntennaMeasurements({ ...bareCheck, referenceNetwork: series.network }),
+  ).toThrow(/bare/);
+  expect(() =>
+    checkAntennaMeasurements({
+      ...bareCheck,
+      reference: { ...bareCheck.reference, built: true },
+      referenceNetwork: [{ kind: 'R', orientation: 'series', value: 60 }],
+    }),
+  ).toThrow(/non-passive/);
+  const network = Array.from({ length: 10 }, () => series.network[0]!);
+  expect(() =>
+    checkAntennaMeasurements({
+      ...bareCheck,
+      network,
+      build: { ...bareCheck.build, tolerances: network.map((_, index) => ({ ...tol, index })) },
+    }),
+  ).toThrow(/Too many/);
 });

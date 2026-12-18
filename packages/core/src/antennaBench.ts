@@ -266,6 +266,26 @@ export function benchTolerances(raw: unknown, network: readonly Element[]): Benc
   return rows;
 }
 
+function fittedCount(rows: readonly BenchTolerance[]) {
+  return 3 ** rows.filter((r) => r.fitted).length;
+}
+
+function fittedBoards(network: readonly Element[], rows: readonly BenchTolerance[]) {
+  let boards = [network.slice()];
+  for (const row of rows) {
+    if (!row.fitted) continue;
+    const values = variation(network[row.index]!, row, 'fitted');
+    boards = boards.flatMap((board) =>
+      values.map((el) => {
+        const copy = board.slice();
+        copy[row.index] = el;
+        return copy;
+      }),
+    );
+  }
+  return boards;
+}
+
 /** Evaluate the board's own measurement grid. Invert AFTER interpolating
  * complex input S11, not by interpolating a second, guessed load sweep.
  * Results are conditional on the unchanged antenna and the fitted model. */
@@ -291,7 +311,7 @@ export function suggestAntennaSwaps(req: BenchRequest): BenchResult {
     throw new Error(
       'No alternatives for the free positions. Check stock, part coverage and fixed values.',
     );
-  const fits = 3 ** rows.filter((r) => r.fitted).length;
+  const fits = fittedCount(rows);
   const singles = options.reduce((n, o) => n + o.count, 0);
   const pairs = options.reduce((n, o) => n + o.count * (singles - o.count), 0) / 2;
   const budget = Math.min(25000, Math.floor(12e6 / grid.length)) / fits;
@@ -312,18 +332,7 @@ export function suggestAntennaSwaps(req: BenchRequest): BenchResult {
 
   // Each possible fitted board must explain the same measured input. Recover
   // once per board. A part that stays soldered in keeps its actual value.
-  let boards = [network.slice()];
-  for (const row of rows) {
-    if (!row.fitted) continue;
-    const values = variation(network[row.index]!, row, 'fitted');
-    boards = boards.flatMap((board) =>
-      values.map((el) => {
-        const copy = board.slice();
-        copy[row.index] = el;
-        return copy;
-      }),
-    );
-  }
+  const boards = fittedBoards(network, rows);
   const measured = assessAntennas([], z0, study, grid).worst.worstMatch;
   let sensitivity = 0;
   const cases = boards.map((board) => {
@@ -492,4 +501,126 @@ export function checkAntennaSwap(
     return score([t]);
   };
   return { discrepancy, baseline: predict(network), swap: predict(test) };
+}
+
+export interface MeasurementCheckRequest {
+  /** Radio-side scan to predict. Both networks include package and board effects. */
+  build: AntennaCondition;
+  network: readonly Element[];
+  /** Either a bare antenna at the load plane or another measured board. */
+  reference: AntennaCondition;
+  referenceNetwork: readonly Element[];
+  bands: readonly AntennaBand[];
+}
+
+interface SampledValue {
+  index: number;
+  value: number;
+  kind: 'L' | 'C';
+}
+
+interface MeasurementFit {
+  peak: number;
+  frequency: number;
+  errors: number[];
+  referenceValues: SampledValue[];
+  buildValues: SampledValue[];
+}
+
+export interface MeasurementCheck {
+  frequencies: number[];
+  cases: number;
+  nominal: MeasurementFit;
+  best: MeasurementFit;
+  /** Minimum over cases of the largest absolute magnitude difference.
+   * The case attaining this need not minimize the complex residual. */
+  magnitudeFloor: number;
+}
+
+function sampledValues(board: readonly Element[], rows: readonly BenchTolerance[]): SampledValue[] {
+  return rows.flatMap(({ index, fitted }) => {
+    const el = board[index]!;
+    return fitted && (el.kind === 'C' || el.kind === 'L')
+      ? [{ index, value: el.value, kind: el.kind }]
+      : [];
+  });
+}
+
+/** Predict a measured radio port from another scan. Compare in the selected
+ * file's real reference impedance, independent of the source matching goal.
+ * Keep a single component assignment over the entire sweep and all bands. */
+export function checkAntennaMeasurements(req: MeasurementCheckRequest): MeasurementCheck {
+  const { build, network, reference, referenceNetwork, bands } = req;
+  if (!build.built || build.name === reference.name)
+    throw new Error('Choose a measured build and a different reference scan.');
+  if (!reference.built && (referenceNetwork.length || reference.tolerances?.length))
+    throw new Error('A bare reference must have no fitted network.');
+  const study = observed(build, bands, 0);
+  const input: AntennaStudy = {
+    conditions: [{ ...reference, built: false, enabled: true }],
+    bands,
+    goal: 'vswr',
+  };
+  const frequencies = [
+    ...new Set([...antennaGrid(study, true), ...antennaGrid(input, true)].map((p) => p.frequency)),
+  ].sort((a, b) => a - b);
+  const rows = benchTolerances(build.tolerances, network);
+  const otherRows = benchTolerances(reference.tolerances, referenceNetwork);
+  const cases = fittedCount(rows) * fittedCount(otherRows);
+  if (cases * frequencies.length > 6e6)
+    throw new Error(
+      'Too many combinations for these scans. Reduce the number of fitted tolerances.',
+    );
+  const observedZ = frequencies.map((f) => antennaZAt(build, f));
+  const actual = observedZ.map((z) => zToGamma(z, build.z0));
+  const prior = frequencies.map((f) => antennaZAt(reference, f));
+  const boards = fittedBoards(network, rows);
+  // Reject an unsafe model explicitly. Dropping inconvenient corners would
+  // make the set of tested component assignments ambiguous.
+  for (const board of boards) {
+    for (const [i, f] of frequencies.entries()) recoverAntennaAt(board, observedZ[i]!, f, build.z0);
+  }
+  let nominal: MeasurementFit | undefined;
+  let best: MeasurementFit | undefined;
+  let magnitudeFloor = Infinity;
+  for (const other of fittedBoards(referenceNetwork, otherRows)) {
+    const loads = reference.built
+      ? frequencies.map((f, i) => recoverAntennaAt(other, prior[i]!, f, reference.z0).z)
+      : prior;
+    for (const board of boards) {
+      let peak = -1,
+        frequency = 0,
+        magnitude = 0;
+      const errors = frequencies.map((f, i) => {
+        const m = ladderAbcd(board, f);
+        const z = loads[i]!;
+        const predicted = zToGamma(throughAbcd(m, z), build.z0);
+        const mag = cabs(predicted);
+        if (!(mag <= 1 + 1e-9 && transmissionS21(m, z, build.z0).mag ** 2 <= 1 - mag ** 2 + 1e-8))
+          throw new Error(
+            'Check model passivity and coverage at ' + Number((f / 1e6).toPrecision(8)) + ' MHz.',
+          );
+        const error = cabs(csub(actual[i]!, predicted));
+        if (error > peak) {
+          peak = error;
+          frequency = f;
+        }
+        // A matched, lossless line at the radio port can rotate Γ only.
+        magnitude = Math.max(magnitude, Math.abs(cabs(actual[i]!) - mag));
+        return error;
+      });
+      if (!best || peak < best.peak - 1e-12) {
+        best = {
+          peak,
+          frequency,
+          errors,
+          referenceValues: sampledValues(other, otherRows),
+          buildValues: sampledValues(board, rows),
+        };
+        nominal ??= best;
+      }
+      magnitudeFloor = Math.min(magnitudeFloor, magnitude);
+    }
+  }
+  return { frequencies, cases, nominal: nominal!, best: best!, magnitudeFloor };
 }

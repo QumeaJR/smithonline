@@ -30,6 +30,7 @@ import { fmtFrequency, fmtNum } from '../lib/format';
 import type { BenchReply } from '../workers/antennaBench.worker';
 import { AntennaPlot, type ColoredTrace } from './AntennaPlot';
 import { Bill, Performance, Scores } from './AntennaResults';
+import { AntennaMeasurementCheck } from './AntennaMeasurementCheck';
 import { AntennaTolerances } from './AntennaTolerances';
 import { SwapSummary } from './AntennaSwap';
 import { Button } from './ui/Button';
@@ -151,6 +152,8 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
     inductors: design.antennaInventory?.inductors ?? EXAMPLE_L,
     capacitors: design.antennaInventory?.capacitors ?? EXAMPLE_C,
   }));
+  const [comparison, compare] = useState<Design | null>(null);
+  const checking = comparison === design;
   const [confirmed, confirm] = useState(false);
   const [models, setModels] = useState<Record<number, LibraryPart | undefined>>({});
   const stock = usePartLibrary((s) => s.parts);
@@ -165,8 +168,8 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
   const choice = picks?.[which] ?? picks?.one ?? picks?.two;
   const receipt = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (reply || error) receipt.current?.scrollIntoView?.({ block: 'start' });
-  }, [reply, error]);
+    if (reply || error || checking) receipt.current?.scrollIntoView?.({ block: 'start' });
+  }, [reply, error, checking]);
   const base = useMemo(() => resolveFitted(design, build), [design, build]);
   const model = useMemo(() => {
     try {
@@ -199,36 +202,45 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
   if (choice?.traces[bandIndex])
     details.push({ ...choice.traces[bandIndex]!, name: 'Next test', color: '#1b9d70' });
   function invalidate() {
+    compare(null);
     submit(null);
     setError('');
     choose('one');
     setNominal(false);
   }
-  function find(form: HTMLFormElement) {
-    if (!confirmed || !allCovered || !model.parts || pending) return;
+  function find(form: HTMLFormElement, checkOnly = false) {
+    if (!confirmed || (!checkOnly && !allCovered) || !model.parts || pending) return;
     try {
       invalidate();
       const parts = model.parts;
       const library = usePartLibrary.getState().parts.map((record) => record.part);
       const tolerances = readTolerances(form, parts);
       const recorded: AntennaCondition = { ...build, fitted: parts, tolerances };
-      const request = benchRequest(design, recorded, parts, fixed, inventory, library);
+      const request = checkOnly
+        ? null
+        : benchRequest(design, recorded, parts, fixed, inventory, library);
       const conditions = study.conditions.map((c) => (c === build ? recorded : c));
       useDesignStore
         .getState()
         .step(
           'Recorded fitted parts for this build',
-          (d) => ({ ...d, antennaInventory: inventory, antennas: { ...study, conditions } }),
+          (d) => ({
+            ...d,
+            ...(checkOnly ? {} : { antennaInventory: inventory }),
+            antennas: { ...study, conditions },
+          }),
           { undo: true },
         );
       const saved = useDesignStore.getState().design;
       if (saved.antennas?.conditions !== conditions)
         throw new Error('Unable to save the fitted parts.');
       if (phone) useShell.getState().setDetent('full');
-      submit({ design: saved, request });
+      if (request) {
+        submit({ design: saved, request });
+        confirm(false);
+      } else compare(saved);
       setModels({});
       setFields({});
-      confirm(false);
       setPlot('vswr');
     } catch (e) {
       setError(problem(e));
@@ -329,6 +341,9 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
         </p>
       )}
       <div ref={receipt} className="bench-receipt">
+        {checking && (
+          <AntennaMeasurementCheck design={design} build={build} close={() => compare(null)} />
+        )}
         {result && current && (
           <SwapSummary
             design={design}
@@ -513,23 +528,35 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
               </>
             )}
           </details>
-          {!allCovered ? (
+          {!allCovered && (
             <p className="aw-warning">
               Retuning needs one scan covering all selected bands. Check coverage and calibration.
             </p>
+          )}
+          <label className="bench-confirm">
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(e) => confirm(e.target.checked)}
+            />
+            I confirm these parts and a radio-side measurement at the network input.
+          </label>
+          {pending ? (
+            <Button onClick={() => submit(null)}>Cancel search</Button>
           ) : (
             <>
-              <label className="bench-confirm">
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  onChange={(e) => confirm(e.target.checked)}
-                />
-                I confirm these parts and a radio-side measurement at the network input.
-              </label>
-              {pending ? (
-                <Button onClick={() => submit(null)}>Cancel search</Button>
-              ) : (
+              {!checking && (
+                <Button
+                  disabled={!confirmed || !model.parts}
+                  onClick={(e) => {
+                    const form = e.currentTarget.form;
+                    if (form?.reportValidity()) find(form, true);
+                  }}
+                >
+                  Check measurements
+                </Button>
+              )}
+              {allCovered && (
                 <Button
                   type="submit"
                   variant="primary"
@@ -542,15 +569,22 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
           )}
         </form>
       ) : (
-        <Button
-          size="sm"
-          onClick={() => {
-            invalidate();
-            confirm(false);
-          }}
-        >
-          Edit fitted parts or stock
-        </Button>
+        <div className="bench-switch">
+          {!checking && (
+            <Button size="sm" onClick={() => compare(design)}>
+              Check measurements
+            </Button>
+          )}
+          <Button
+            size="sm"
+            onClick={() => {
+              invalidate();
+              confirm(false);
+            }}
+          >
+            Edit fitted parts or stock
+          </Button>
+        </div>
       )}
       {report && (
         <>

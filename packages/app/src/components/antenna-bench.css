@@ -230,3 +230,33 @@
 .bench-spread.risk {
   border-color: var(--warning);
 }
+.bench-check {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.antenna .bench-check details {
+  margin: 6px 0 0;
+}
+.bench-error-plot {
+  border-block: 1px solid var(--border-subtle);
+  margin: 8px 0;
+  padding-block: 4px;
+}
+.bench-limit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.bench-limit input {
+  width: 7em;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--inset);
+  color: var(--text-primary);
+  font: inherit;
+  padding: 6px;
+}
+.bench-check .bench-numbers strong {
+  font-size: clamp(13px, 4vw, 17px);
+}
