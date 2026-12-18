@@ -203,9 +203,6 @@
 .antenna summary {
   cursor: pointer;
 }
-.modal.antenna-import:not(.sheet-full) {
-  width: min(530px, 95vw);
-}
 .aw-body {
   padding: 14px 18px 16px;
   overflow-wrap: anywhere;
@@ -418,10 +415,14 @@
   accent-color: var(--accent);
 }
 .antenna-import .aw-body {
-  overflow: auto;
+  padding: 0;
+  font-size: inherit;
 }
-.antenna-import .actions {
-  justify-content: space-between;
+.antenna-import .aw-actions .btn {
+  white-space: normal;
+}
+.antenna-import .aw-actions .btn.quiet {
+  padding-inline: 4px;
 }
 .antenna-import h3,
 .antenna h3 {
@@ -513,4 +514,9 @@
   .aw-steps {
     scroll-margin-top: 58px;
   }
+}
+
+.aw-import-heading {
+  scroll-margin-top: 66px;
+  outline: none;
 }

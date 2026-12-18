@@ -72,7 +72,7 @@ import { targetOf } from './lib/design';
 import { startIndex, userDatapoints, twinOf } from './lib/datapoints';
 import { sortedMeasured } from './lib/measuredLoad';
 import { elementName, PALETTE } from './lib/elements';
-import { datapointLabel, fmtComplex, fmtDeg, fmtNum, NO_VALUE } from './lib/format';
+import { datapointLabel, fmtComplex, fmtDeg, fmtNum, fmtFrequency, NO_VALUE } from './lib/format';
 import { PINNED_STRIP_EMPTY_H, PINNED_STRIP_H, useLayout } from './lib/layout';
 import { addedMessage, lSolutions } from './lib/match';
 import { appVersion, track } from './lib/analytics/track';
@@ -122,6 +122,9 @@ const ProjectsDialog = onDemand(() =>
 const FeedbackDialog = onDemand(() =>
   import('./components/FeedbackDialog').then((m) => m.FeedbackDialog),
 );
+const AntennaImport = onDemand(() =>
+  import('./components/AntennaImport').then((m) => m.AntennaImport),
+);
 const ImportDialog = onDemand(() =>
   import('./components/ImportDialog').then((m) => m.ImportDialog),
 );
@@ -164,7 +167,20 @@ function HoverReadout({
   readonly readout: ((gamma: Complex) => string) | null;
 }) {
   const gamma = useHover((s) => (readout ? s.gamma : null));
-  return <span className="mono status-hover">{gamma && readout ? readout(gamma) : text}</span>;
+  const trace = useHover((s) => (readout ? s.trace : null));
+  const value = gamma && readout ? readout(gamma) : text;
+  if (!trace) return <span className="mono status-hover">{value}</span>;
+  const frequency = (trace.interpolated ? '≈ ' : '') + fmtFrequency(trace.frequency);
+  return (
+    <span
+      className="mono status-hover trace-status"
+      title={[trace.name, frequency, value].join(' · ')}
+    >
+      <strong>{frequency}</strong>
+      <span className="trace-name">{trace.name}</span>
+      <span className="trace-z">{value}</span>
+    </span>
+  );
 }
 
 /** After the Projects dialog closes (and has given the focus back), the chip on show takes it. */
@@ -293,6 +309,19 @@ export function App() {
   const libraryOpen = usePartLibrary((s) => s.open);
   const projectsOpen = useProjects((s) => s.open);
   const imported = useImported((s) => s.imported);
+  const [classicId, showRows] = useState<number | null>(null);
+  const optimizing = useJobs((s) => !!s.jobs.optimize);
+  const onePort =
+    !touring &&
+    !optimizing &&
+    imported &&
+    imported.id !== classicId &&
+    imported.file.kind === 'rows' &&
+    imported.file.onePortText &&
+    imported.file.rows.length >= 2
+      ? { name: imported.file.fileName, text: imported.file.onePortText, id: imported.id }
+      : null;
+  const pendingImport = onePort?.id;
   const library = usePartLibrary((s) => s.parts);
   const libraryReady = usePartLibrary((s) => s.ready);
   useCloseOnRequest(closeDialogs);
@@ -867,6 +896,21 @@ export function App() {
   useLayoutEffect(() => {
     toolActions.current = { openTool, closeTool };
   });
+  // Keep all antenna steps in the same tool. Classic row imports and tour
+  // exercises retain the separate file dialog.
+  useLayoutEffect(() => {
+    if (pendingImport === undefined) return;
+    useDesignStore.getState().setView('chart');
+    toolActions.current.openTool('optimize');
+    if (phone) {
+      useShell.getState().pushTool();
+      useShell.getState().setDetent('full');
+    }
+    return useShell.subscribe((s) => {
+      if (s.tool !== 'optimize' && useImported.getState().imported?.id === pendingImport)
+        useImported.setState({ imported: null });
+    });
+  }, [pendingImport, phone]);
   useEffect(() => {
     const mine = {
       openTool: (id: ToolId) => toolActions.current.openTool(id),
@@ -1454,7 +1498,19 @@ export function App() {
       <AutoMatch zin={result.zin} elements={elements} onPreview={setPreview} onClose={closeTool} />
     ) : id === 'optimize' ? (
       <BandOptimizer
-        key={antennaLaunch?.id}
+        key={onePort?.id ?? antennaLaunch?.id}
+        importPanel={
+          onePort ? (
+            <AntennaImport
+              key={onePort.id}
+              name={onePort.name}
+              text={onePort.text}
+              onOther={() => showRows(onePort.id)}
+              onClose={() => useImported.setState({ imported: null })}
+              onAntenna={(step) => setAntennaLaunch({ id: onePort.id, step })}
+            />
+          ) : null
+        }
         onOverlay={setAntennaOverlay}
         initialStep={antennaLaunch?.step}
       />
@@ -1594,23 +1650,10 @@ export function App() {
       {settingsOpen && (
         <SettingsDialog onClose={() => setSettingsOpen(false)} theme={theme} onTheme={setTheme} />
       )}
-      {imported && (
+      {imported && !onePort && (
         <ImportDialog
           key={imported.id}
           file={imported.file}
-          onAntenna={
-            touring
-              ? undefined
-              : (step) => {
-                  useDesignStore.getState().setView('chart');
-                  setAntennaLaunch({ id: imported.id, step });
-                  openTool('optimize');
-                  if (phone) {
-                    useShell.getState().pushTool();
-                    useShell.getState().setDetent('full');
-                  }
-                }
-          }
           onClose={() => useImported.setState({ imported: null })}
         />
       )}

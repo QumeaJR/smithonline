@@ -268,9 +268,12 @@ export function useDesignDerived(
     const hi = sorted?.[sorted.length - 1]?.frequency;
     if (!sorted || lo === undefined || hi === undefined || !(hi > lo)) return null;
     const model = pointsLoadModel(design.sweep.loads ?? sorted, design.z0);
+    const curveFrequencies = sweepPoints(lo, hi, 601);
     return {
+      frequencies: sorted.map((p) => p.frequency),
+      curveFrequencies,
       points: sorted.map((p) => p.z),
-      curve: sweepPoints(lo, hi, 601).map((f) => loadAt(model, f)),
+      curve: curveFrequencies.map((f) => loadAt(model, f)),
     };
     // fits: the model arrives from the fitting worker.
     // eslint-disable-next-line react-hooks/exhaustive-deps

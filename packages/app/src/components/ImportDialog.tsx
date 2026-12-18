@@ -9,7 +9,6 @@ import { useSPlotStore } from '../store/useSPlotStore';
 import { useTourStore } from '../store/useTourStore';
 import { useCoarsePointer } from '../lib/pointer';
 import { loadModelText, pointsLoadModel, useFitVersion } from '../lib/measuredLoad';
-import { AntennaImport } from './AntennaImport';
 import { Dialog } from './ui/Dialog';
 import { Switch } from './ui/Switch';
 import { noteMeasuredLoad } from '../lib/nextSteps';
@@ -17,7 +16,6 @@ import { compareProblem, compareWithDesign } from '../lib/boardFit';
 
 interface ImportDialogProps {
   readonly file: ImportedFile;
-  readonly onAntenna?: ((step: 'circuit' | 'bands' | 'results') => void) | undefined;
   readonly onClose: () => void;
 }
 
@@ -28,22 +26,7 @@ interface ImportDialogProps {
  * S-Plot list as well can be opened there.
  */
 export function ImportDialog(props: ImportDialogProps) {
-  const { file, onClose, onAntenna } = props;
-  const [classic, setClassic] = useState(false);
-  if (!classic && onAntenna && file.kind === 'rows' && file.onePortText && file.rows.length >= 2)
-    return (
-      <AntennaImport
-        name={file.fileName}
-        text={file.onePortText}
-        onClose={onClose}
-        onOther={() => setClassic(true)}
-        onAntenna={onAntenna}
-      />
-    );
-  return <RowImport {...props} />;
-}
-
-function RowImport({ file, onClose }: ImportDialogProps) {
+  const { file, onClose } = props;
   const design = useDesignStore((s) => s.design);
   const {
     updateFollowingDevice: update,

@@ -1,5 +1,5 @@
 import { emptyDesign } from '../lib/design';
-import { useMemo, useState, useRef } from 'react';
+import { useMemo, useState, useRef, useLayoutEffect } from 'react';
 import {
   antennaZAt,
   readRawAntenna,
@@ -11,7 +11,7 @@ import { useJobs } from '../store/useJobs';
 import { linkAntenna } from '../lib/antennaLink';
 import { addTraces, buildBands, firstBands, problem, withBands } from '../lib/antennaWorkflow';
 import { fmtComplex, fmtFrequency } from '../lib/format';
-import { Dialog } from './ui/Dialog';
+import { AntennaSteps } from './AntennaSteps';
 import { Button } from './ui/Button';
 import { AntennaBands, AntennaSurvey } from './AntennaBands';
 
@@ -33,17 +33,12 @@ export function AntennaImport(props: Props) {
   }, [name, text]);
   if (!raw.file)
     return (
-      <Dialog
-        title="Open S1P"
-        onClose={props.onClose}
-        closeLabel="Close import"
-        className="antenna-import"
-        footer={<Button onClick={props.onOther}>Other import options</Button>}
-      >
-        <div className="aw-body" role="alert">
+      <div className="tool-panel antenna antenna-import">
+        <div className="aw-warning" role="alert">
           {raw.error}
         </div>
-      </Dialog>
+        <Button onClick={props.onOther}>Other import options</Button>
+      </div>
     );
   return <BandImport {...props} file={raw.file} />;
 }
@@ -55,7 +50,13 @@ function BandImport({
   onAntenna,
   onClose,
 }: Props & { file: AntennaCondition }) {
-  const accept = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+    const scroll = heading.current?.closest('.side-scroll, .panel-sheet-body');
+    if (scroll) scroll.scrollTop = 0;
+    else heading.current?.scrollIntoView?.({ block: 'start' });
+  }, []);
   const design = useDesignStore((s) => s.design);
   const previous = design.antennas;
   const [keep, keepNetwork] = useState(
@@ -106,29 +107,12 @@ function BandImport({
     onAntenna(step);
   }
   return (
-    <Dialog
-      initialFocus={() => accept.current}
-      doneLabel="Close"
-      title="Antenna matching"
-      className="antenna-import"
-      onClose={onClose}
-      closeLabel="Close the import dialog"
-      footer={
-        <>
-          <Button variant="quiet" onClick={onOther}>
-            Other import options
-          </Button>
-          <Button
-            ref={accept}
-            variant="primary"
-            disabled={!preview.study || running}
-            onClick={open}
-          >
-            {mode === 'match' ? 'Next · Network' : mode === 'load' ? 'Add load' : 'Compare build'}
-          </Button>
-        </>
-      }
-    >
+    <div className="tool-panel antenna antenna-import" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="aw-import-heading" tabIndex={-1} ref={heading} aria-label="Antenna import">
+        {mode === 'match' && (
+          <AntennaSteps screen="bands" busy={!preview.study || running} commitBands={open} />
+        )}
+      </div>
       <div className="aw-body">
         <div className="aw-id">
           <b>{name}</b>
@@ -200,6 +184,14 @@ function BandImport({
           </div>
         )}
       </div>
-    </Dialog>
+      <div className="aw-actions">
+        <Button variant="quiet" onClick={onOther}>
+          Other import options
+        </Button>
+        <Button variant="primary" disabled={!preview.study || running} onClick={open}>
+          {mode === 'match' ? 'Next · Network' : mode === 'load' ? 'Add load' : 'Compare build'}
+        </Button>
+      </div>
+    </div>
   );
 }

@@ -240,19 +240,19 @@ table,
   display: grid;
   height: 100dvh;
   grid-template-rows: auto minmax(0, 1fr) calc(28px + env(safe-area-inset-bottom));
-  grid-template-columns: 248px minmax(0, 1fr) 288px;
+  grid-template-columns: 248px minmax(0, 1fr) var(--side-width, 288px);
   grid-template-areas:
     'top top top'
     'left chart right'
     'status status status';
 }
 .app.layout-wide {
-  grid-template-columns: 300px minmax(0, 1fr) 360px;
+  grid-template-columns: 300px minmax(0, 1fr) var(--side-width, 360px);
 }
 /* Tablet: the chart at 60 percent (at least 400 px) beside one side column (at least 280 px):
    both minimums together stay within the narrowest tablet, 700 px. */
 .app.layout-tablet {
-  grid-template-columns: minmax(400px, 3fr) minmax(280px, 2fr);
+  grid-template-columns: minmax(400px, 3fr) var(--side-width, minmax(280px, 2fr));
   grid-template-areas:
     'top top'
     'chart right'
@@ -6840,4 +6840,75 @@ body:has(.tour-overlay-head) .sheet.full {
 }
 .projects-backup-note {
   margin-right: auto;
+}
+
+.pane-divider {
+  grid-area: right;
+  justify-self: start;
+  align-self: stretch;
+  position: relative;
+  width: 12px;
+  margin-left: -6px;
+  z-index: 3;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.pane-divider::before,
+.pane-divider::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--border-strong);
+}
+.pane-divider::before {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.pane-divider::after {
+  top: calc(50% - 22px);
+  height: 44px;
+  width: 5px;
+  border-radius: 4px;
+  background: var(--text-secondary);
+  opacity: 0.55;
+}
+.pane-divider:is(:hover, :focus-visible, :active)::before,
+.pane-divider:is(:hover, :focus-visible, :active)::after {
+  background: var(--accent);
+  opacity: 1;
+}
+.pane-divider:is(:hover, :focus-visible, :active)::before {
+  width: 2px;
+}
+.statusbar.live .trace-status {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex: 1 1 auto;
+}
+.trace-status strong {
+  color: var(--accent);
+  flex: none;
+}
+.trace-status span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.trace-status .trace-name {
+  flex: 0 1 auto;
+  max-width: 18ch;
+  color: var(--text-secondary);
+}
+.trace-status .trace-z {
+  flex: 1 1 auto;
+}
+@media print {
+  .pane-divider,
+  .trace-cursor {
+    display: none;
+  }
 }

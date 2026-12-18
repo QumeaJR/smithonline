@@ -46,24 +46,21 @@ import {
   type MatchStep,
 } from '../lib/antennaWorkflow';
 
+import { AntennaSteps } from './AntennaSteps';
+
 export interface AntennaOverlay {
   readonly design: Design;
   readonly traces: readonly {
     name: string;
     color: string;
     inputs: readonly Complex[];
+    frequencies: readonly number[];
     worst: Complex;
     measured?: boolean;
   }[];
 }
 export type OverlayHandler = (overlay: AntennaOverlay | null) => void;
 
-const stages = {
-  bands: 'Bands',
-  circuit: 'Network',
-  search: 'Optimize',
-  results: 'Verify',
-} as const;
 function assess(design: Design, study: AntennaStudy) {
   try {
     const grid = antennaGrid(study, true);
@@ -159,6 +156,7 @@ export function AntennaMatcher({
             name: t.name,
             color: t.color,
             inputs: t.points.map((p) => p.input),
+            frequencies: t.points.map((p) => p.frequency),
             worst: limitingPoint(t, t.built ? 'vswr' : goal).input,
             measured: !!t.built,
           })),
@@ -408,32 +406,14 @@ export function AntennaMatcher({
         </div>
       ) : (
         <>
-          <div ref={body} className="aw-steps" role="group" aria-label="Antenna matching steps">
-            {(Object.keys(stages) as MatchStep[]).map((s, i) => (
-              <button
-                key={s}
-                type={screen === 'circuit' && s === 'search' ? 'submit' : 'button'}
-                form={screen === 'circuit' && s === 'search' ? 'antenna-source' : undefined}
-                disabled={
-                  busy ||
-                  s === screen ||
-                  (screen === 'bands' && s !== 'circuit') ||
-                  (screen === 'circuit' && s === 'results') ||
-                  (!!proposed && s === 'results')
-                }
-                aria-current={s === screen ? 'step' : undefined}
-                onClick={
-                  screen === 'bands'
-                    ? commitBands
-                    : screen === 'circuit' && s === 'search'
-                      ? undefined
-                      : () => go(s)
-                }
-              >
-                <span>{i + 1}</span> {stages[s]}
-              </button>
-            ))}
-          </div>
+          <AntennaSteps
+            body={body}
+            screen={screen}
+            busy={busy}
+            proposed={!!proposed}
+            commitBands={commitBands}
+            go={go}
+          />
           <div className="aw-id">
             <b title={primary.name}>{primary.name}</b>
             <span>{primary.z0} Ω S1P</span>

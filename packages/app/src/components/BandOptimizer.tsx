@@ -62,11 +62,16 @@ function bandPoints(points: number): number {
 export function BandOptimizer({
   onOverlay,
   initialStep,
-}: { onOverlay?: OverlayHandler; initialStep?: 'circuit' | 'bands' | 'results' | undefined } = {}) {
+  importPanel,
+}: {
+  importPanel?: import('react').ReactNode;
+  onOverlay?: OverlayHandler;
+  initialStep?: 'circuit' | 'bands' | 'results' | undefined;
+} = {}) {
   const study = useDesignStore((s) => s.design.antennas);
   const busy = useJobs((s) => !!s.jobs.optimize);
   const [mode, setMode] = useState<'single' | 'antennas' | null>(null);
-  const current = mode ?? (study ? 'antennas' : 'single');
+  const current = importPanel ? 'antennas' : (mode ?? (study ? 'antennas' : 'single'));
   return (
     <>
       <div className="optimizer-mode" onPointerDown={(e) => e.stopPropagation()}>
@@ -76,16 +81,17 @@ export function BandOptimizer({
           value={current}
           onChange={setMode}
           options={[
-            { value: 'single', label: 'Single load', disabled: busy },
+            { value: 'single', label: 'Single load', disabled: busy || !!importPanel },
             { value: 'antennas', label: 'Antenna matching', disabled: busy },
           ]}
         />
       </div>
-      {current === 'antennas' ? (
-        <AntennaMatcher initialStep={initialStep} onOverlay={onOverlay} />
-      ) : (
-        <SingleOptimizer />
-      )}
+      {importPanel ??
+        (current === 'antennas' ? (
+          <AntennaMatcher initialStep={initialStep} onOverlay={onOverlay} />
+        ) : (
+          <SingleOptimizer />
+        ))}
     </>
   );
 }
