@@ -2,8 +2,11 @@ import {
   complex,
   ladderFromXmlsc,
   primaryValueOf,
+  withPrimaryValue,
+  type OptimizeResult,
   readXmlsc,
   sweepValues,
+  type AntennaStudy,
   type Complex,
   type Element,
   type ESeries,
@@ -190,6 +193,8 @@ export interface GainCircleSpec {
 
 /** Everything that describes one design; this is what undo, autosave and share links carry. */
 export interface Design {
+  /** Independent measurements used only in the antenna optimizer. */
+  readonly antennas?: AntennaStudy;
   readonly name: string;
   /** Reference impedance, ohm. */
   readonly z0: number;
@@ -413,4 +418,14 @@ export function designFromXmlsc(xml: string, fileName: string): Design {
 /** Strip the file extension and dashes for a display name. */
 export function nameFromFile(fileName: string): string {
   return fileName.replace(/\.[A-Za-z0-9]+$/, '').replace(/[-_]+/g, ' ');
+}
+
+/** Copy nominal values only. Never replace inherited Q, identities or fixed values. */
+export function tunedElements(design: Design, raw: OptimizeResult) {
+  return design.elements.map((el, i) => {
+    if (el.fixedForOptimization || primaryValueOf(el) === null) return el;
+    const candidate = raw.elements[i];
+    const value = candidate ? primaryValueOf(candidate) : null;
+    return value === null ? el : withPrimaryValue(el, value);
+  });
 }

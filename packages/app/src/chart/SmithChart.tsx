@@ -96,6 +96,8 @@ export interface ChartProps {
    * curve, or the straight lines of linear interpolation) across the band. Null hides it.
    */
   readonly measuredLoad?: MeasuredLoadTrace | null;
+  readonly antennaTraces?:
+    readonly { name: string; color: string; inputs: readonly Complex[]; worst: Complex }[] | null;
   /** The measured board against the design (phase D6). */
   readonly measuredBoard?: MeasuredBoardTrace | null;
   /** The network as built with its component packages, drawn dotted. */
@@ -455,6 +457,7 @@ export function SmithChart({
   packaged = null,
   packagedSweep = null,
   measuredLoad = null,
+  antennaTraces,
   measuredBoard = null,
   target,
   vswrCircles,
@@ -1286,6 +1289,31 @@ export function SmithChart({
         </text>
       )}
 
+      {antennaTraces && (
+        <g className="antenna-traces" pointerEvents="none" fill="none">
+          {antennaTraces.map((trace, i) => {
+            const g = zToGamma(trace.worst, z0);
+            return (
+              <g key={i} stroke={trace.color}>
+                <title>{trace.name}</title>
+                <path
+                  d={pathOf(trace.inputs, z0)}
+                  vectorEffect="non-scaling-stroke"
+                  strokeWidth={2.4}
+                />
+                <circle
+                  cx={g.re}
+                  cy={-g.im}
+                  r={0.014 * k}
+                  fill="var(--surface)"
+                  strokeWidth={2.2}
+                  vectorEffect="non-scaling-stroke"
+                />
+              </g>
+            );
+          })}
+        </g>
+      )}
       {measuredLoad && (
         <g className="measured-load" fill="none" pointerEvents="none">
           <title>The measured load alone: the points as measured and the model between them</title>

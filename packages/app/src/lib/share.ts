@@ -4,6 +4,12 @@
  */
 import {
   E_SERIES,
+  MAX_ANTENNAS,
+  MAX_ANTENNA_POINTS,
+  validateAntenna,
+  type AntennaStudy,
+  type AntennaCondition,
+  type AntennaSample,
   isPackageId,
   isPackageNumber,
   libraryPartOf,
@@ -86,6 +92,52 @@ function cx(value: unknown): { re: number; im: number } | null {
   const v = value as { re?: unknown; im?: unknown } | null;
   if (!v || !Number.isFinite(v.re) || !Number.isFinite(v.im)) return null;
   return { re: v.re as number, im: v.im as number };
+}
+
+/** Preserve the whole study or refuse it. Dropping just one row or one
+ * condition could make a reopened worst case look better than it is. */
+function antennaStudyOf(value: unknown): AntennaStudy | null {
+  const study = value as Partial<AntennaStudy> | null;
+  if (
+    !study ||
+    (study.goal !== 'vswr' && study.goal !== 'power') ||
+    !Array.isArray(study.conditions) ||
+    !study.conditions.length ||
+    study.conditions.length > MAX_ANTENNAS
+  )
+    return null;
+  const conditions: AntennaCondition[] = [];
+  for (const raw of study.conditions as AntennaCondition[]) {
+    if (
+      !raw ||
+      typeof raw.name !== 'string' ||
+      !raw.name.trim() ||
+      raw.name.length > 255 ||
+      typeof raw.enabled !== 'boolean' ||
+      !positive(raw.z0) ||
+      !Array.isArray(raw.points) ||
+      raw.points.length > MAX_ANTENNA_POINTS
+    )
+      return null;
+    const points: AntennaSample[] = [];
+    for (const p of raw.points as AntennaSample[]) {
+      const gamma = cx(p?.gamma);
+      if (!p || !positive(p.frequency) || !gamma) return null;
+      points.push({ frequency: p.frequency, gamma });
+    }
+    const condition = { name: raw.name, z0: raw.z0, enabled: raw.enabled, points };
+    try {
+      validateAntenna(condition);
+    } catch {
+      return null;
+    }
+    conditions.push(condition);
+  }
+  const { band, goal } = study;
+  if (band === undefined) return { goal, conditions };
+  if (!band || !positive(band.start) || !positive(band.stop) || band.stop <= band.start)
+    return null;
+  return { goal, conditions, band: { start: band.start, stop: band.stop } };
 }
 
 function twoPortOf(value: unknown): TwoPort | null {
@@ -264,7 +316,9 @@ export function encodeDesign(design: Design, options: EncodeOptions = {}): strin
   const elements = design.elements.map((el) =>
     el.kind === 'part' ? { ...el, part: withoutData(el.part) } : el,
   );
+  // Keep measurement files and their names out of share and feedback URLs.
   const { build, measurement, ...rest } = design;
+  delete rest.antennas;
   const rounded: Record<string, unknown> & { elements: Design['elements'] } = roundDeep({
     ...rest,
     elements,
@@ -757,6 +811,8 @@ function designOf(
   const build = buildPatch(raw.build, { compact: compactBuild });
   if (!build) return null;
   const load = raw.load as { re?: unknown; im?: unknown } | undefined;
+  const antennas = antennaStudyOf(raw.antennas);
+  if (raw.antennas !== undefined && !antennas) return null;
   const sweep = (raw.sweep ?? {}) as Record<string, unknown>;
   return {
     name: typeof raw.name === 'string' ? raw.name.slice(0, MAX_DESIGN_NAME) : unnamed,
@@ -769,6 +825,7 @@ function designOf(
     vswrCircles: numbers(raw.vswrCircles),
     qContours: numbers(raw.qContours),
     sweep: sweepOf(sweep),
+    ...(antennas ? { antennas } : {}),
     twoPort: twoPortOf(raw.twoPort),
     showStability: raw.showStability === true,
     gainCircles: gainCirclesOf(raw.gainCircles),

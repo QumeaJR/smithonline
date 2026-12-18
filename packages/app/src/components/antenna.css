@@ -1,0 +1,215 @@
+.optimizer-mode {
+  padding: 2px 6px 6px;
+}
+.optimizer-mode .segmented,
+.antenna > .segmented {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+}
+.optimizer-mode .segmented-option,
+.antenna .segmented-option {
+  flex: 1;
+}
+.tool-panel.antenna {
+  padding: 0 6px 6px;
+  line-height: 1.4;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.antenna .row,
+.antenna > .actions {
+  padding-inline: 0;
+}
+.antenna .actions {
+  flex-wrap: wrap;
+}
+.antenna .actions .btn.primary {
+  flex: 1;
+}
+.antenna-line,
+.antenna-condition,
+.antenna-condition label,
+.antenna-scale,
+.antenna-band {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.antenna-line,
+.antenna-condition,
+.antenna-scale,
+.antenna-band {
+  justify-content: space-between;
+}
+.antenna-line {
+  padding-block: 3px;
+}
+.antenna-intro {
+  padding: 14px 12px 4px;
+  margin: 8px 0;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+}
+.antenna-intro p {
+  color: var(--text-secondary);
+  margin: 5px 0 12px;
+}
+.antenna-list {
+  border-block: 1px solid var(--border-strong);
+  margin: 4px 0;
+  max-height: 178px;
+  overflow-y: auto;
+}
+.antenna-condition {
+  padding: 4px 0;
+}
+.antenna-condition + .antenna-condition {
+  border-top: 1px solid var(--border-subtle);
+}
+.antenna-condition label {
+  cursor: pointer;
+  flex: 1;
+}
+.antenna-condition input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.antenna-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.antenna small {
+  display: block;
+  color: var(--text-secondary);
+  font-weight: 400;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.antenna-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+.antenna-reset {
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  border: 0;
+  font: inherit;
+  padding: 2px 0;
+}
+.antenna-reset:hover {
+  text-decoration: underline;
+}
+.antenna-band {
+  border: none;
+  padding: 0;
+  margin: 1px 0 7px;
+  flex-wrap: wrap;
+}
+.antenna-band .ui-field {
+  font-size: 11.5px;
+}
+.antenna-result {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  margin: 8px 0 5px;
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+}
+.antenna-result .antenna-line {
+  padding: 0;
+}
+.antenna-result strong {
+  font-size: 18px;
+  letter-spacing: -0.04em;
+  color: var(--accent);
+}
+.antenna-result b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.antenna-result span {
+  flex-shrink: 0;
+}
+.antenna-graph {
+  margin: 6px 0 4px;
+}
+.antenna-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px;
+}
+.antenna-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+}
+.antenna-axis,
+.antenna-scale {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.antenna-lines {
+  position: relative;
+}
+.antenna-lines svg {
+  display: block;
+  width: 100%;
+  height: 78px;
+}
+.antenna-lines input[type='range'] {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: crosshair;
+}
+.antenna-lines:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+}
+.antenna table {
+  margin-block: 5px;
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--text-primary);
+  font-size: 11px;
+}
+.antenna td,
+.antenna th {
+  padding: 3px 2px;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.antenna th:first-child {
+  width: 34%;
+  text-align: left;
+}
+.antenna thead th {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.antenna td {
+  font-variant-numeric: tabular-nums;
+}
+.antenna th .antenna-dot {
+  margin-right: 4px;
+}
+.antenna summary {
+  cursor: pointer;
+}

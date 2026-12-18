@@ -28,6 +28,7 @@ import { nextColor } from './lib/colors';
 import { elementSummary, type PaletteEntry } from './lib/elements';
 import { AutoMatch } from './components/AutoMatch';
 import { useCloseOnRequest } from './lib/dialogs';
+import type { AntennaOverlay } from './components/AntennaMatcher';
 import { BandOptimizer } from './components/BandOptimizer';
 import type { HeaderProps, Theme } from './components/Header';
 import { Ladder } from './components/Ladder';
@@ -243,6 +244,7 @@ export function App() {
   const [preview, setPreview] = useState<MatchSolution | null>(null);
   // The open tool lives in the shell store, so a guided workflow can open one (docs/09).
   const tool = useShell((s) => s.tool);
+  const [antennaOverlay, setAntennaOverlay] = useState<AntennaOverlay | null>(null);
   const backgroundTools = useShell((s) => s.background);
   const feedbackOpen = useFeedback((s) => s.open);
   // A view other than the one the page started on, for the usage counts.
@@ -1154,6 +1156,9 @@ export function App() {
       packaged={packaged}
       packagedSweep={packagedSweepPoints}
       measuredLoad={measuredTrace}
+      antennaTraces={
+        tool === 'optimize' && antennaOverlay?.design === design ? antennaOverlay.traces : null
+      }
       measuredBoard={boardTrace}
       target={targetOf(design)}
       vswrCircles={design.vswrCircles}
@@ -1435,7 +1440,7 @@ export function App() {
     id === 'match' ? (
       <AutoMatch zin={result.zin} elements={elements} onPreview={setPreview} onClose={closeTool} />
     ) : id === 'optimize' ? (
-      <BandOptimizer />
+      <BandOptimizer onOverlay={setAntennaOverlay} />
     ) : id === 'montecarlo' ? (
       <MonteCarloPanel />
     ) : (

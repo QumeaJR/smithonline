@@ -4,6 +4,9 @@
  * progress per restart and the result when done.
  */
 import {
+  antennaCost,
+  antennaGrid,
+  type AntennaStudy,
   interpolatedLoad,
   limitCost,
   optimizeBand,
@@ -26,6 +29,8 @@ export interface OptimizeRequest {
    * boundary, so the model is built again here, the same way.
    */
   readonly loads?: readonly SweepLoad[];
+  /** Multiple S1P conditions replace the single design load in this mode. */
+  readonly antennas?: AntennaStudy;
 }
 
 export type OptimizeMessage =
@@ -40,13 +45,15 @@ export type OptimizeMessage =
 const post = (message: OptimizeMessage): void => self.postMessage(message);
 
 self.onmessage = (e: MessageEvent<OptimizeRequest>): void => {
-  const { ladder, frequencies, options, limits, loads } = e.data;
+  const { ladder, frequencies, options, limits, loads, antennas } = e.data;
   const load =
     loads && loads.length >= 2 ? interpolatedLoad(loads, { z0: ladder.z0 }) : ladder.load;
+  const grid = antennas ? antennaGrid(antennas) : null;
   const result = optimizeBand(ladder, frequencies, {
     ...options,
     load,
     ...(limits && limits.length > 0 ? { cost: limitCost(ladder, limits, frequencies, load) } : {}),
+    ...(antennas && grid ? { cost: antennaCost(grid, ladder.z0, antennas.goal) } : {}),
     onProgress: (p) => post({ type: 'progress', ...p }),
   });
   post({ type: 'result', result });
