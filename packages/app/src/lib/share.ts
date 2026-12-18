@@ -114,6 +114,7 @@ function antennaStudyOf(value: unknown): AntennaStudy | null {
       !raw.name.trim() ||
       raw.name.length > 255 ||
       typeof raw.enabled !== 'boolean' ||
+      (raw.built !== undefined && typeof raw.built !== 'boolean') ||
       !positive(raw.z0) ||
       !Array.isArray(raw.points) ||
       raw.points.length > MAX_ANTENNA_POINTS
@@ -125,7 +126,13 @@ function antennaStudyOf(value: unknown): AntennaStudy | null {
       if (!p || !positive(p.frequency) || !gamma) return null;
       points.push({ frequency: p.frequency, gamma });
     }
-    const condition = { name: raw.name, z0: raw.z0, enabled: raw.enabled, points };
+    const condition = {
+      name: raw.name,
+      z0: raw.z0,
+      enabled: raw.enabled,
+      ...(raw.built !== undefined ? { built: raw.built } : {}),
+      points,
+    };
     try {
       validateAntenna(condition);
     } catch {
@@ -133,11 +140,13 @@ function antennaStudyOf(value: unknown): AntennaStudy | null {
     }
     conditions.push(condition);
   }
-  const { band, goal } = study;
-  if (band === undefined) return { goal, conditions };
+  const { band, goal, sourceX } = study;
+  if (sourceX !== undefined && !Number.isFinite(sourceX)) return null;
+  const studyData = { goal, conditions, ...(sourceX !== undefined ? { sourceX } : {}) };
+  if (band === undefined) return studyData;
   if (!band || !positive(band.start) || !positive(band.stop) || band.stop <= band.start)
     return null;
-  return { goal, conditions, band: { start: band.start, stop: band.stop } };
+  return { ...studyData, band: { start: band.start, stop: band.stop } };
 }
 
 function twoPortOf(value: unknown): TwoPort | null {

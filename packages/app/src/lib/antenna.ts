@@ -1,5 +1,9 @@
 import {
   complex,
+  withBoard,
+  type PackageId,
+  type Element,
+  type OptimizeResult,
   sweepPoints,
   zToGamma,
   type AntennaPoint,
@@ -9,7 +13,9 @@ import {
   type AntennaTrace,
 } from '@smithonline/core';
 import { fmtNum } from './format';
-import { identify, type Design } from './design';
+import { designBuild } from './designBuild';
+import { effectiveElements } from './realize';
+import { identify, tunedElements, type Design } from './design';
 
 export const ANTENNA_COLORS = [
   '#008aae',
@@ -64,13 +70,55 @@ export function antennaDemo(d: Design): Design {
   return { ...d, antennas, elements };
 }
 
-export function addAntennaPair(d: Design, frequency: number): Design {
-  const w = 2 * Math.PI * frequency;
-  return {
-    ...d,
-    elements: identify([
-      { kind: 'L', orientation: 'series', value: d.z0 / w },
-      { kind: 'C', orientation: 'shunt', value: 1 / (d.z0 * w) },
-    ]),
-  };
+/** All topology names read from radio to antenna. The ladder array runs the other way. */
+export const PCB_TOPOLOGIES = {
+  LC: 'Series L, shunt C at antenna',
+  CL: 'Shunt C at radio, series L',
+  highLC: 'Series C, shunt L at antenna',
+  highCL: 'Shunt L at radio, series C',
+  pi: 'Pi · shunt C, series L, shunt C',
+  tee: 'T · series L, shunt C, series L',
+};
+export type PcbTopology = keyof typeof PCB_TOPOLOGIES;
+export function pcbLadder(
+  d: Design,
+  f: number,
+  topology: PcbTopology,
+  pkg: PackageId | 'ideal',
+): Design {
+  if (d.elements.length) return d;
+  const w = 2 * Math.PI * f;
+  const code = { LC: 'cL', CL: 'Lc', highLC: 'lC', highCL: 'Cl', pi: 'cLc', tee: 'LcL' }[topology];
+  const elements = identify(
+    [...code].map((ch): Element => {
+      const orientation = ch === ch.toUpperCase() ? 'series' : 'shunt';
+      const pack = pkg === 'ideal' ? {} : { package: pkg };
+      return ch.toUpperCase() === 'L'
+        ? { kind: 'L', orientation, value: d.z0 / (2 * w), ...pack }
+        : { kind: 'C', orientation, value: 1 / (2 * d.z0 * w), ...pack };
+    }),
+  );
+  return { ...d, elements };
+}
+
+export function antennaNetwork(d: Design) {
+  const { table, board } = designBuild(d);
+  return withBoard(effectiveElements(d), table, board, { frequency: d.frequency, z0: d.z0 });
+}
+
+export function applyStock(d: Design, raw: OptimizeResult) {
+  const elements = tunedElements(d, raw);
+  return elements.map((el, i) => {
+    const candidate = raw.elements[i];
+    if (!raw.indices.includes(i) || el.fixedForOptimization) return d.elements[i]!;
+    if (candidate?.kind !== 'part') return el;
+    return {
+      kind: 'part' as const,
+      orientation: candidate.orientation,
+      part: candidate.part,
+      id: el.id,
+      color: el.color,
+      ...(el.note ? { note: el.note } : {}),
+    };
+  });
 }

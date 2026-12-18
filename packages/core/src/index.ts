@@ -33,3 +33,4 @@ export * from './yield.js';
 export * from './closedloop.js';
 export * from './rft.js';
 export * from './antenna.js';
+export * from './antennaStock.js';

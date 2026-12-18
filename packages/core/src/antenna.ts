@@ -1,5 +1,5 @@
 /** Minimax matching for several passive one-port measurements at the same reference plane. */
-import { throughAbcd, transmissionS21 } from './abcd.js';
+import { cascade, seriesAbcd, throughAbcd, transmissionS21 } from './abcd.js';
 import { cabs, complex, type Complex } from './complex.js';
 import { gammaToZ, returnLossDb, vswr, zToGamma } from './conversions.js';
 import { ladderAbcd, type Element } from './elements.js';
@@ -15,6 +15,8 @@ export interface AntennaSample {
 export interface AntennaCondition {
   readonly name: string;
   readonly enabled: boolean;
+  /** Completed boards are display-only observations at the radio port. */
+  readonly built?: boolean;
   /** Real reference of this S1P. Interpolate complex S11 in this reference before converting to Z. */
   readonly z0: number;
   readonly points: readonly AntennaSample[];
@@ -31,6 +33,8 @@ export interface AntennaStudy {
   readonly conditions: readonly AntennaCondition[];
   readonly band?: AntennaBand;
   readonly goal: AntennaGoal;
+  /** Imaginary part of the source impedance. Its real part is the design Z0. */
+  readonly sourceX?: number;
 }
 
 /** Bound file storage and scoring work. Never silently discard or decimate measurements. */
@@ -56,7 +60,12 @@ export function validateAntenna(c: AntennaCondition): void {
   }
 }
 
-export function readAntenna(name: string, text: string): AntennaCondition {
+export const WIFI_24: AntennaBand = { start: 2400e6, stop: 2483.5e6 };
+
+/** Select a band explicitly, before testing passivity. Preserve every native
+ * point in the interval. At a fractional edge both bracketing samples must
+ * also be valid. Never repair or skip an invalid point in the selected span. */
+export function readAntenna(name: string, text: string, band?: AntennaBand): AntennaCondition {
   if (!/\.s1p$/i.test(name)) throw new Error('Choose a one-port Touchstone (.s1p) file.');
   // The general reader accepts legacy files with a broken R option. Guessing
   // the reference here can silently bias an entire multi-file optimization.
@@ -77,13 +86,60 @@ export function readAntenna(name: string, text: string): AntennaCondition {
     z0: data.z0,
     points: data.points.map((p) => ({ frequency: p.frequency, gamma: p.s[0]! })),
   };
-  validateAntenna(c);
-  return c;
+  if (!band) {
+    validateAntenna(c);
+    return c;
+  }
+  const { start, stop } = band;
+  const rows = c.points;
+  if (
+    !rows.length ||
+    !(stop > start && start >= rows[0]!.frequency && stop <= rows.at(-1)!.frequency)
+  )
+    throw new Error('Measurement does not cover the requested import band.');
+  if (
+    rows.some(
+      ({ frequency: f }, i) =>
+        !(f > 0 && Number.isFinite(f)) || (i > 0 && f <= rows[i - 1]!.frequency),
+    )
+  )
+    throw new Error('Frequencies must be positive and strictly increasing.');
+  const edge = (frequency: number): AntennaSample => {
+    const i = rows.findIndex((p) => p.frequency >= frequency);
+    const b = rows[i]!;
+    if (b.frequency === frequency) return b;
+    const a = rows[i - 1]!;
+    validateAntenna({ ...c, points: [a, b] });
+    return { frequency, gamma: interpolateGamma(a, b, frequency) };
+  };
+  const selected = {
+    ...c,
+    points: [
+      edge(start),
+      ...rows.filter((p) => p.frequency > start && p.frequency < stop),
+      edge(stop),
+    ],
+  };
+  validateAntenna(selected);
+  return selected;
+}
+
+function interpolateGamma(a: AntennaSample, b: AntennaSample, frequency: number): Complex {
+  if (frequency === b.frequency) return b.gamma;
+  const t = (frequency - a.frequency) / (b.frequency - a.frequency);
+  return complex(
+    a.gamma.re + t * (b.gamma.re - a.gamma.re),
+    a.gamma.im + t * (b.gamma.im - a.gamma.im),
+  );
+}
+
+export function activeLoads(conditions: readonly AntennaCondition[]) {
+  return conditions.filter((c) => c.enabled && !c.built);
 }
 
 /** Only the intersection of measured bands is usable. No extrapolation or held endpoints. */
 export function antennaOverlap(conditions: readonly AntennaCondition[]): AntennaBand | null {
-  const active = conditions.filter((c) => c.enabled);
+  const active = activeLoads(conditions);
   if (!active.length) return null;
   const start = Math.max(...active.map((c) => c.points[0]!.frequency));
   const stop = Math.min(...active.map((c) => c.points[c.points.length - 1]!.frequency));
@@ -106,8 +162,9 @@ export interface AntennaFrame {
  * Compute Z once and share an ABCD calculation across coincident frequencies.
  */
 export function antennaGrid(study: AntennaStudy, verify = false): AntennaFrame[] {
-  const active = study.conditions.filter((c) => c.enabled);
-  if (!active.length) throw new Error('Select at least one antenna condition.');
+  const active = activeLoads(study.conditions);
+  if (!active.length)
+    throw new Error('Select at least one bare antenna load. Measured builds are comparisons only.');
   if (active.length > MAX_ANTENNAS) throw new Error(`Use up to ${MAX_ANTENNAS} conditions.`);
   for (const c of active) validateAntenna(c);
   const overlap = antennaOverlap(active);
@@ -135,14 +192,7 @@ export function antennaGrid(study: AntennaStudy, verify = false): AntennaFrame[]
       while (hi < c.points.length - 1 && c.points[hi]!.frequency < frequency) hi++;
       const a = c.points[hi - 1]!,
         b = c.points[hi]!;
-      const t = (frequency - a.frequency) / (b.frequency - a.frequency);
-      const g =
-        frequency === b.frequency
-          ? b.gamma
-          : complex(
-              a.gamma.re + t * (b.gamma.re - a.gamma.re),
-              a.gamma.im + t * (b.gamma.im - a.gamma.im),
-            );
+      const g = interpolateGamma(a, b, frequency);
       const z = gammaToZ(g, c.z0);
       if (!(z.re > 0 && Number.isFinite(z.re) && Number.isFinite(z.im)))
         throw new Error(`Invalid termination at ${frequency} Hz.`);
@@ -176,12 +226,19 @@ function evaluateGrid(
   z0: number,
   grid: readonly AntennaFrame[],
   goal: AntennaGoal,
+  sourceX: number,
   traces?: AntennaPoint[][],
 ): number {
   if (!grid.length || !(Number.isFinite(z0) && z0 > 0)) return OPTIMIZE_FAIL;
+  // For Zs = R+jX the source power-wave reflection is
+  // (Zin - conj(Zs))/(Zin + Zs). A virtual lossless +jX on the source
+  // side gives that reflection and delivered power with real reference R.
+  const reactance = sourceX ? seriesAbcd(complex(0, sourceX)) : null;
+  if (!Number.isFinite(sourceX)) return OPTIMIZE_FAIL;
   let worst = 0;
   for (const { frequency, loads } of grid) {
-    const m = ladderAbcd(elements, frequency);
+    const network = ladderAbcd(elements, frequency);
+    const m = reactance ? cascade(reactance, network) : network;
     for (const { condition, z } of loads) {
       const input = throughAbcd(m, z);
       const reflection = cabs(zToGamma(input, z0));
@@ -194,7 +251,7 @@ function evaluateGrid(
       if (traces)
         traces[condition]!.push({
           frequency,
-          input,
+          input: reactance ? throughAbcd(network, z) : input,
           vswr: vswr(g),
           returnLossDb: returnLossDb(g),
           power,
@@ -204,8 +261,13 @@ function evaluateGrid(
   return worst;
 }
 
-export function antennaCost(grid: readonly AntennaFrame[], z0: number, goal: AntennaGoal) {
-  return (elements: readonly Element[]): number => evaluateGrid(elements, z0, grid, goal);
+export function antennaCost(
+  grid: readonly AntennaFrame[],
+  z0: number,
+  goal: AntennaGoal,
+  sourceX = 0,
+) {
+  return (elements: readonly Element[]): number => evaluateGrid(elements, z0, grid, goal, sourceX);
 }
 
 export function assessAntennas(
@@ -214,9 +276,9 @@ export function assessAntennas(
   study: AntennaStudy,
   grid = antennaGrid(study, true),
 ) {
-  const active = study.conditions.filter((c) => c.enabled);
+  const active = activeLoads(study.conditions);
   const samples = active.map((): AntennaPoint[] => []);
-  const cost = evaluateGrid(elements, z0, grid, study.goal, samples);
+  const cost = evaluateGrid(elements, z0, grid, study.goal, study.sourceX ?? 0, samples);
   if (cost === OPTIMIZE_FAIL)
     throw new Error('Cannot evaluate the whole band. Check component data coverage and passivity.');
   const traces: AntennaTrace[] = active.map((c, i) => {

@@ -213,3 +213,51 @@
 .antenna summary {
   cursor: pointer;
 }
+.antenna-settings,
+.antenna-retry {
+  min-width: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 6px;
+  margin: 4px 0;
+  display: grid;
+  gap: 5px;
+}
+.antenna-settings legend,
+.antenna-stock summary {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.antenna-settings > label {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+}
+.antenna-settings :is(input, textarea, select) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 4px;
+}
+.antenna-settings textarea {
+  resize: vertical;
+}
+.antenna-retry {
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+}
+.antenna .antenna-condition small {
+  white-space: normal;
+}
+.antenna .antenna-role {
+  font: inherit;
+  font-size: 11px;
+  flex: none;
+  width: 5.4em;
+}

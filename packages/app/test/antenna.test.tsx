@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import {
   antennaCost,
+  searchAntennaStock,
   antennaGrid,
   assessAntennas,
   optimizeBand,
@@ -9,7 +10,7 @@ import {
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BandOptimizer } from '../src/components/BandOptimizer';
-import { antennaDemo } from '../src/lib/antenna';
+import { antennaDemo, pcbLadder } from '../src/lib/antenna';
 import { emptyDesign } from '../src/lib/design';
 import { startOptimizer } from '../src/lib/optimizer';
 import { effectiveElements } from '../src/lib/realize';
@@ -18,14 +19,16 @@ import { useDesignStore } from '../src/store/useDesignStore';
 import type { OptimizeRequest } from '../src/workers/optimize.worker';
 
 vi.mock('../src/lib/optimizer', () => ({
-  startOptimizer: vi.fn(({ ladder, frequencies, options, antennas }: OptimizeRequest) => ({
+  startOptimizer: vi.fn(({ ladder, frequencies, options, antennas, stock }: OptimizeRequest) => ({
     result: Promise.resolve(
-      optimizeBand(ladder, frequencies, {
-        ...options,
-        restarts: 0,
-        iterations: 50,
-        cost: antennaCost(antennaGrid(antennas!), ladder.z0, antennas!.goal),
-      }),
+      stock
+        ? searchAntennaStock(ladder, antennas!, stock, options!.indices!)
+        : optimizeBand(ladder, frequencies, {
+            ...options,
+            restarts: 0,
+            iterations: 50,
+            cost: antennaCost(antennaGrid(antennas!), ladder.z0, antennas!.goal, antennas!.sourceX),
+          }),
     ),
     cancel: () => undefined,
   })),
@@ -142,4 +145,70 @@ it('round-trips all measurements, sub-band and toggles in files but omits them f
     conditions: study.conditions.map((c, i) => (i === 1 ? { ...c, z0: -50 } : c)),
   };
   expect(designFromJsonFile(designFileText({ ...d, antennas: broken }))).toHaveProperty('problem');
+});
+
+it('retries a rejected full sweep in the Wi-Fi band and compares a measured build without a second ladder', async () => {
+  const d = emptyDesign();
+  state().init(d);
+  render(<BandOptimizer />);
+  fireEvent.click(screen.getByRole('tab', { name: 'Antenna matching' }));
+  const importFile = (name: string) =>
+    fireEvent.change(screen.getByLabelText('Antenna S1P files'), {
+      target: {
+        files: [
+          {
+            name,
+            size: 120,
+            text: async () =>
+              '# MHz S RI R 50\n2000 1.1 0\n2400 -.3 .1\n2450 -.5 .2\n2483.5 -.3 0\n3000 1.11 0',
+          },
+        ],
+      },
+    });
+  importFile('bare.S1P');
+  fireEvent.click(await screen.findByText('Retry Wi-Fi 2.4 GHz'));
+  await screen.findByLabelText('Include bare.S1P');
+  fireEvent.change(screen.getByLabelText('S1P role'), { target: { value: 'build' } });
+  importFile('result.s1p');
+  await screen.findByLabelText('Include result.s1p');
+  const measured = () => screen.getByText(/Build · result/).closest('tr')!.textContent;
+  const raw = measured();
+  fireEvent.change(screen.getByLabelText('Chip package'), { target: { value: '0402' } });
+  fireEvent.click(button('Add network'));
+  expect(state().design.elements).toMatchObject([
+    { orientation: 'shunt', kind: 'C', package: '0402' },
+    { orientation: 'series', kind: 'L', package: '0402' },
+  ]);
+  expect(measured()).toBe(raw);
+  fireEvent.click(screen.getByText(/^Search available parts/));
+  fireEvent.change(screen.getByLabelText('Stock L in nH'), { target: { value: '1 2' } });
+  fireEvent.change(screen.getByLabelText('Stock C in pF'), { target: { value: '1 2 3' } });
+  const old = state().design;
+  fireEvent.click(button('Find best combination'));
+  await screen.findByText('Best of 6 combinations');
+  expect(state().design).toBe(old);
+  fireEvent.click(button('Apply combination'));
+  expect(measured()).toBe(raw);
+  expect(state().design.elements).not.toEqual(old.elements);
+  const file = designFromJsonFile(designFileText(state().design));
+  if (!('value' in file)) throw Error(file.problem);
+  expect(file.value.antennas).toEqual(old.antennas);
+  expect(file.value.antennas?.conditions[1]?.built).toBe(true);
+  fireEvent.click(button('Undo'));
+  expect(state().design).toEqual(old);
+});
+
+it('constructs the opposite L orientation, pi and tee from the radio side', () => {
+  const d = emptyDesign();
+  for (const [name, expected] of [
+    ['CL', 'series,shunt'],
+    ['pi', 'shunt,series,shunt'],
+    ['tee', 'series,shunt,series'],
+  ] as const) {
+    const pcb = pcbLadder(d, 2.4e9, name, '0402');
+    expect(pcb.elements.map((e) => ('orientation' in e ? e.orientation : '')).join(',')).toEqual(
+      expected,
+    );
+    expect(pcbLadder(pcb, 2.4e9, 'LC', 'ideal')).toBe(pcb);
+  }
 });

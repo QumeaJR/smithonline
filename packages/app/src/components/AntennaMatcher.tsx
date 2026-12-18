@@ -2,6 +2,9 @@ import './antenna.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   antennaGrid,
+  activeLoads,
+  WIFI_24,
+  type AntennaStock,
   antennaOverlap,
   assessAntennas,
   MAX_ANTENNAS,
@@ -14,17 +17,20 @@ import {
 import { useDesignStore } from '../store/useDesignStore';
 import { useReportJob } from '../store/useJobs';
 import { optimizationIndices, tunedElements, type Design } from '../lib/design';
-import { designLadder, effectiveElements } from '../lib/realize';
+import { designLadder } from '../lib/realize';
 import { fmtFrequency, fmtNum } from '../lib/format';
 import { startOptimizer, type OptimizeJob } from '../lib/optimizer';
 import {
   ANTENNA_COLORS,
   EMPTY_STUDY,
-  addAntennaPair,
+  applyStock,
+  antennaNetwork,
   antennaDemo,
   limitingPoint,
   metric,
 } from '../lib/antenna';
+import { elementSummary, elementName } from '../lib/elements';
+import { PcbLadder, StockSearch } from './AntennaSetup';
 import { AntennaPlot } from './AntennaPlot';
 import { OptimizerParts } from './OptimizerParts';
 import { Button } from './ui/Button';
@@ -50,14 +56,30 @@ const rangeText = (b: AntennaBand) => fmtFrequency(b.start) + ' to ' + fmtFreque
 function report(design: Design, study: AntennaStudy) {
   try {
     const grid = antennaGrid(study, true);
-    const result = assessAntennas(effectiveElements(design), design.z0, study, grid);
-    const colors = study.conditions.flatMap((c, i) => (c.enabled ? [color(i)] : []));
+    const result = assessAntennas(antennaNetwork(design), design.z0, study, grid);
+    const colors = study.conditions.flatMap((c, i) => (c.enabled && !c.built ? [color(i)] : []));
     const traces = result.traces.map((t, i) => ({
       ...t,
       color: colors[i]!,
     }));
     const at = limitingPoint(result.worst, study.goal);
-    return { grid, result, traces, at };
+    const band = study.band ?? antennaOverlap(study.conditions)!;
+    const omitted: string[] = [];
+    const measured = study.conditions.flatMap((c, i) => {
+      if (!c.built || !c.enabled) return [];
+      if (c.points[0]!.frequency > band.start || c.points.at(-1)!.frequency < band.stop) {
+        omitted.push(c.name);
+        return [];
+      }
+      const t = assessAntennas([], design.z0, {
+        ...study,
+        goal: 'vswr',
+        conditions: [{ ...c, built: false }],
+        band,
+      }).worst;
+      return [{ ...t, color: color(i), built: true }];
+    });
+    return { grid, result, traces: [...traces, ...measured], at, omitted };
   } catch (e) {
     return { error: message(e) };
   }
@@ -69,7 +91,27 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
   const { step, undo, redo } = useDesignStore.getState();
   const study = design.antennas ?? EMPTY_STUDY;
   const { conditions, goal } = study;
-  const active = conditions.filter((c) => c.enabled);
+  const active = activeLoads(conditions);
+  const [span, setSpan] = useState<'full' | 'wifi' | 'custom'>(() =>
+    conditions[0]?.points[0]?.frequency === WIFI_24.start &&
+    conditions[0].points.at(-1)?.frequency === WIFI_24.stop
+      ? 'wifi'
+      : 'full',
+  );
+  const [custom, setCustom] = useState(WIFI_24);
+  const [built, setBuilt] = useState(false);
+  const [retry, setRetry] = useState<File[]>([]);
+  const [stockRun, setStockRun] = useState(false);
+  const [offer, setOffer] = useState<{
+    design: Design;
+    elements: Design['elements'];
+    text: string;
+    count: number;
+    indices: readonly number[];
+    worse: boolean;
+  } | null>(null);
+  const importBand = span === 'wifi' ? WIFI_24 : span === 'custom' ? custom : undefined;
+  const isBuild = built && conditions.some((c) => !c.built);
   const overlap = antennaOverlap(conditions);
   const band = study.band ?? overlap;
   const check = useMemo(
@@ -78,6 +120,7 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
   );
   const summary = check?.result ? check : null;
   const indices = optimizationIndices(design.elements);
+  const stockIndices = indices.filter((i) => ['L', 'C'].includes(design.elements[i]!.kind));
   const input = useRef<HTMLInputElement>(null);
   const job = useRef<OptimizeJob | null>(null);
   const mounted = useRef(true);
@@ -107,7 +150,7 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
         name: t.name,
         color: t.color,
         inputs: t.points.map((p) => p.input),
-        worst: limitingPoint(t, goal).input,
+        worst: limitingPoint(t, 'built' in t ? 'vswr' : goal).input,
       })),
     });
     return () => onOverlay(null);
@@ -120,7 +163,7 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
     setNotice({ design, text: 'Stopped. The ladder is unchanged.' });
   };
   const label = progress?.total
-    ? `Restart ${progress.done} of ${progress.total} · ${active.length} conditions`
+    ? `${stockRun ? 'Combination' : 'Restart'} ${progress.done} of ${progress.total} · ${active.length} conditions`
     : 'Evaluating antenna conditions';
   useReportJob(
     'optimize',
@@ -143,20 +186,24 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
   }
   const error = (e: unknown) =>
     setNotice({ design: useDesignStore.getState().design, text: message(e), error: true });
-  async function addFiles(files: File[]) {
+  async function addFiles(files: File[], selected = importBand) {
     if (busy || !files.length) return;
     if (conditions.length + files.length > MAX_ANTENNAS) {
       error(`Choose up to ${MAX_ANTENNAS} conditions in total.`);
       return;
     }
+    setOffer(null);
     setLoading(true);
+    setRetry([]);
     setNotice(null);
     try {
       const imported = await Promise.all(
         files.map(async (file) => {
           try {
             if (file.size > 2 * 1024 * 1024) throw new Error('File exceeds 2 MiB.');
-            return readAntenna(file.name, await file.text());
+            const raw = await file.text();
+            const c = readAntenna(file.name, raw, selected);
+            return isBuild ? { ...c, built: true } : c;
           } catch (e) {
             throw new Error(file.name + ' · ' + message(e), { cause: e });
           }
@@ -173,22 +220,54 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
           name = c.name.slice(0, 245) + ' (' + n + ')';
         list.push({ ...c, name });
       }
-      edit('Added antenna conditions', { ...study, conditions: list });
+      edit(isBuild ? 'Added measured builds' : 'Added antenna loads', {
+        ...study,
+        conditions: list,
+      });
+      if (selected)
+        setNotice({
+          design: useDesignStore.getState().design,
+          text:
+            'Imported only ' +
+            rangeText(selected) +
+            '. Outside rows omitted. Band edges use bracketing data.',
+        });
     } catch (e) {
-      if (mounted.current) error(e);
+      if (mounted.current) {
+        if (
+          !selected &&
+          /passive antenna|samples per S1P/.test(message(e)) &&
+          useDesignStore.getState().design === design
+        )
+          setRetry(files);
+        error(e);
+      }
     } finally {
       if (mounted.current) setLoading(false);
     }
   }
-  async function run() {
+  function apply(elements: Design['elements'], text: string) {
+    step(text, (d) => ({ ...d, elements }), { undo: true });
+    setNotice({ design: useDesignStore.getState().design, text, applied: true });
+    setOffer(null);
+  }
+  async function run(stock?: AntennaStock) {
     if (!band || !summary || !indices.length || busy || job.current) return;
     setNotice(null);
-    const ladder = designLadder(design, effectiveElements(design));
+    setOffer(null);
+    setStockRun(!!stock);
+    const ladder = designLadder(design, antennaNetwork(design));
     setProgress({ done: 0, total: 0, best: summary.result.cost });
     let started: OptimizeJob | undefined;
     try {
       started = startOptimizer(
-        { ladder, frequencies: [band.start, band.stop], antennas: study, options: { indices } },
+        {
+          ladder,
+          frequencies: [band.start, band.stop],
+          antennas: study,
+          ...(stock ? { stock } : {}),
+          options: { indices: stock ? stockIndices : indices },
+        },
         setProgress,
       );
       job.current = started;
@@ -198,14 +277,28 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
         throw new Error(
           'The design changed during optimization. Run again with the current values.',
         );
-      const elements = tunedElements(design, raw);
+      const elements = stock ? applyStock(design, raw) : tunedElements(design, raw);
       // Check the as-applied network, including inherited Q, on held-out midpoints.
       const verified = assessAntennas(
-        effectiveElements({ ...design, elements }),
+        antennaNetwork({ ...design, elements }),
         design.z0,
         study,
         summary.grid,
       );
+      const text = `${goal === 'vswr' ? 'Worst VSWR' : 'Minimum port power'} ${metric(summary.at, goal)} → ${metric(limitingPoint(verified.worst, goal), goal)}`;
+      if (stock) {
+        if (Math.abs(verified.cost - raw.after) > 1e-9)
+          throw new Error('Applied values do not reproduce the stock score.');
+        setOffer({
+          design,
+          elements,
+          text,
+          count: raw.evaluations,
+          indices: raw.indices,
+          worse: verified.cost > summary.result.cost + 1e-12,
+        });
+        return;
+      }
       if (!(verified.cost < summary.result.cost - 1e-12)) {
         setNotice({
           design,
@@ -213,9 +306,7 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
         });
         return;
       }
-      const text = `${goal === 'vswr' ? 'Worst VSWR' : 'Minimum port power'} ${metric(summary.at, goal)} → ${metric(limitingPoint(verified.worst, goal), goal)}`;
-      step(text, (d) => ({ ...d, elements }), { undo: true });
-      setNotice({ design: useDesignStore.getState().design, text, applied: true });
+      apply(elements, text);
     } catch (e) {
       if (mounted.current && (!started || job.current === started)) error(e);
     } finally {
@@ -248,12 +339,89 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
         void addFiles(Array.from(e.dataTransfer.files));
       }}
     >
+      <fieldset className="antenna-settings" disabled={busy}>
+        <legend>Import S1P</legend>
+        <label>
+          Keep
+          <select
+            aria-label="Import frequency band"
+            value={span}
+            onChange={(e) => setSpan(e.target.value as typeof span)}
+          >
+            <option value="full">Full file</option>
+            <option value="wifi">Wi-Fi 2.4 GHz · 2400 to 2483.5 MHz</option>
+            <option value="custom">Custom band</option>
+          </select>
+        </label>
+        {span === 'custom' && (
+          <div className="antenna-band">
+            <Field
+              label="From"
+              ariaLabel="Import start"
+              unit="Hz"
+              width="8em"
+              digits={8}
+              value={custom.start}
+              onCommit={(start) => setCustom({ ...custom, start })}
+            />
+            <Field
+              label="To"
+              ariaLabel="Import stop"
+              unit="Hz"
+              width="8em"
+              digits={8}
+              value={custom.stop}
+              onCommit={(stop) => setCustom({ ...custom, stop })}
+            />
+          </div>
+        )}
+        {conditions.some((c) => !c.built) && (
+          <label>
+            File role
+            <select
+              aria-label="S1P role"
+              value={isBuild ? 'build' : 'load'}
+              onChange={(e) => setBuilt(e.target.value === 'build')}
+            >
+              <option value="load">Bare load · optimize</option>
+              <option value="build">Measured build · compare only</option>
+            </select>
+          </label>
+        )}
+        {isBuild && (
+          <div className="small">
+            Already matched. The ladder is never applied again. Measurements do not affect the
+            search.
+          </div>
+        )}
+        {importBand && (
+          <div className="small">
+            Applies to new imports only. Both samples bracketing each edge must be passive.
+          </div>
+        )}
+      </fieldset>
+      {retry.length > 0 && notice?.error && notice.design === design && (
+        <div className="antenna-retry">
+          <b>Check only the operating band</b>
+          <div>Outside rows will be omitted. Invalid in-band data still stops the import.</div>
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              if (span === 'full') setSpan('wifi');
+              void addFiles(retry, importBand ?? WIFI_24);
+            }}
+          >
+            {span === 'custom' ? 'Retry custom band' : 'Retry Wi-Fi 2.4 GHz'}
+          </Button>
+        </div>
+      )}
       <div className="antenna-line">
         <strong>
           Conditions{' '}
           {count > 0 && (
             <span className="muted">
-              {active.length}/{count}
+              {conditions.filter((c) => c.enabled).length}/{count}
             </span>
           )}
         </strong>
@@ -282,8 +450,8 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
         <div className="antenna-intro">
           <strong>One ladder, several antenna loads</strong>
           <p>
-            Drop S1P files here or add them above. Use the same calibrated feed plane for each
-            measurement.
+            Start with the unmatched antenna at the PCB pads. Select the import band above, then
+            drop or add S1P files. Import populated boards separately as measured builds.
           </p>
           <Button
             size="sm"
@@ -335,6 +503,22 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
                     </small>
                   </span>
                 </label>
+                <select
+                  className="antenna-role"
+                  aria-label={'Role of ' + c.name}
+                  disabled={busy}
+                  value={c.built ? 'build' : 'load'}
+                  onChange={(e) => {
+                    const built = e.target.value === 'build';
+                    edit('Changed measurement role', {
+                      ...study,
+                      conditions: conditions.map((v, j) => (j === i ? { ...v, built } : v)),
+                    });
+                  }}
+                >
+                  <option value="load">Load</option>
+                  <option value="build">Build</option>
+                </select>
                 <Button
                   size="sm"
                   variant="quiet"
@@ -360,7 +544,13 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
                   <button
                     className="antenna-reset"
                     disabled={busy}
-                    onClick={() => edit('Use full antenna overlap', { conditions, goal })}
+                    onClick={() =>
+                      edit('Use full antenna overlap', {
+                        conditions,
+                        goal,
+                        ...(study.sourceX !== undefined ? { sourceX: study.sourceX } : {}),
+                      })
+                    }
                   >
                     Reset
                   </button>
@@ -388,6 +578,44 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
               </fieldset>
             </>
           )}
+          <details className="row">
+            <summary>
+              Radio output · {fmtNum(design.z0, 2)} {study.sourceX && study.sourceX < 0 ? '-' : '+'}{' '}
+              j{fmtNum(Math.abs(study.sourceX ?? 0), 2)} Ω
+            </summary>
+            <fieldset className="antenna-band" disabled={busy}>
+              <Field
+                label="R"
+                unit="Ω"
+                ariaLabel="Source resistance"
+                width="7em"
+                value={design.z0}
+                onCommit={(z0) => {
+                  if (z0 > 0)
+                    step('Changed source and design Z0', (d) => ({ ...d, z0 }), { undo: true });
+                  else error('Use positive source resistance.');
+                }}
+              />
+              <Field
+                label="X"
+                unit="Ω"
+                ariaLabel="Source reactance"
+                width="7em"
+                value={study.sourceX ?? 0}
+                onCommit={(sourceX) => edit('Changed source reactance', { ...study, sourceX })}
+              />
+            </fieldset>
+            <div className="small">
+              R changes design Z0. X is constant across this band. Use the actual source impedance,
+              not the desired load.
+            </div>
+          </details>
+          {!!study.sourceX && (
+            <div className="row small">
+              VSWR and RL use equivalent source mismatch to the conjugate target. Smith traces use
+              real Z0.
+            </div>
+          )}
           <Segmented
             ariaLabel="Antenna objective"
             radio
@@ -405,22 +633,34 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
             </div>
           )}
           {!design.elements.length && band && (
-            <div className="actions">
-              <Button
-                disabled={busy}
-                onClick={() =>
-                  step(
-                    'Added series L and shunt C',
-                    (d) => addAntennaPair(d, (band.start + band.stop) / 2),
-                    { undo: true },
-                  )
-                }
-              >
-                Add L-C pair
+            <PcbLadder busy={busy} frequency={(band.start + band.stop) / 2} />
+          )}
+          {design.elements.length > 0 && <OptimizerParts busy={busy} compact />}
+          {summary && band && stockIndices.length > 0 && (
+            <StockSearch
+              onEdit={() => setOffer(null)}
+              busy={busy}
+              band={band}
+              onRun={(s) => void run(s)}
+            />
+          )}
+          {offer?.design === design && !busy && (
+            <div className="antenna-retry">
+              <b>
+                Best of {offer.count} {offer.count === 1 ? 'combination' : 'combinations'}
+              </b>
+              {offer.indices.map((i) => (
+                <div key={i}>
+                  {i + 1} · {elementName(offer.elements[i]!)} · {elementSummary(offer.elements[i]!)}
+                </div>
+              ))}
+              <div>{offer.text}</div>
+              {offer.worse && <div className="danger">Worse than the current network.</div>}
+              <Button size="sm" onClick={() => apply(offer.elements, offer.text)}>
+                Apply combination
               </Button>
             </div>
           )}
-          {design.elements.length > 0 && <OptimizerParts busy={busy} compact />}
           {progress && (
             <Progress
               ariaLabel="Antenna optimizer"
@@ -460,6 +700,11 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
               </Button>
             )}
           </div>
+          {summary && summary.omitted.length > 0 && (
+            <div className="row danger">
+              Build outside the selected band · {summary.omitted.join(', ')}
+            </div>
+          )}
           {summary && band && (
             <>
               <div className="antenna-result">
@@ -476,8 +721,9 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
             </>
           )}
           <div className="row small">
-            Curves show the nominal ladder input at {fmtNum(design.z0, 2)} Ω. Rings mark the
-            limiting points. The original load and sweep stay separate.
+            Continuous optimization uses nominal values, Q, package and board settings. For discrete
+            values use Search available parts. Rings mark limiting points. The ordinary load and
+            sweep stay separate.
           </div>
           <details className="row small">
             <summary>Measurements and power</summary>

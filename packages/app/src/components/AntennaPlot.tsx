@@ -10,6 +10,7 @@ import { limitingPoint, percent } from '../lib/antenna';
 
 export interface ColoredTrace extends AntennaTrace {
   readonly color: string;
+  readonly built?: boolean;
 }
 
 interface Props {
@@ -58,21 +59,24 @@ export function AntennaPlot({ traces, goal, band }: Props) {
                     vectorEffect="non-scaling-stroke"
                   />
                 ))}
-                {traces.map((t, i) => (
-                  <path
-                    key={i}
-                    fill="none"
-                    stroke={t.color}
-                    strokeWidth="1.9"
-                    vectorEffect="non-scaling-stroke"
-                    d={t.points
-                      .map(
-                        (p, j) =>
-                          `${j === 0 ? 'M' : 'L'}${x(p.frequency).toFixed(4)} ${y(p).toFixed(4)}`,
-                      )
-                      .join('')}
-                  />
-                ))}
+                {traces
+                  .filter((t) => limit || !t.built)
+                  .map((t, i) => (
+                    <path
+                      key={i}
+                      fill="none"
+                      stroke={t.color}
+                      strokeDasharray={t.built ? '4 2' : undefined}
+                      strokeWidth="1.9"
+                      vectorEffect="non-scaling-stroke"
+                      d={t.points
+                        .map(
+                          (p, j) =>
+                            `${j === 0 ? 'M' : 'L'}${x(p.frequency).toFixed(4)} ${y(p).toFixed(4)}`,
+                        )
+                        .join('')}
+                    />
+                  ))}
                 {frequency !== null && (
                   <line
                     x1={x(frequency)}
@@ -145,19 +149,36 @@ export function AntennaPlot({ traces, goal, band }: Props) {
               <tr key={i}>
                 <th scope="row" title={trace.name}>
                   <span className="antenna-dot" style={{ background: trace.color }} />
+                  {trace.built ? 'Build · ' : ''}
                   {trace.name}
                   {frequency === null && (
-                    <small>{fmtFrequency(limitingPoint(trace, goal).frequency)}</small>
+                    <small>
+                      {fmtFrequency(limitingPoint(trace, trace.built ? 'vswr' : goal).frequency)}
+                    </small>
                   )}
                 </th>
                 <td title={fmtFrequency(m.frequency)}>{fmtNum(m.vswr, 3)}</td>
                 <td title={fmtFrequency(m.frequency)}>{fmtNum(m.returnLossDb, 2)}</td>
-                <td title={fmtFrequency(w.frequency)}>{percent(w.power)}</td>
+                <td
+                  title={
+                    trace.built
+                      ? 'A measured input reflection cannot separate loss from delivered power.'
+                      : fmtFrequency(w.frequency)
+                  }
+                >
+                  {trace.built ? '·' : percent(w.power)}
+                </td>
               </tr>
             );
           })}
         </tbody>
       </table>
+      {traces.some((t) => t.built) && (
+        <div className="muted small">
+          Builds are measured at the input. Port power is unknown. Dashed VSWR traces are
+          comparisons only.
+        </div>
+      )}
       <div className="muted small">
         {frequency === null
           ? 'Peak VSWR, minimum return loss and minimum port power. Frequencies mark the selected objective. Drag the plot to inspect.'

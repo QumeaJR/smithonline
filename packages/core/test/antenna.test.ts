@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  antennaValues,
+  searchAntennaStock,
+  SYNTHETIC_PARTS,
+  syntheticPart,
+  withoutData,
+  WIFI_24,
   antennaCost,
   antennaGrid,
   antennaOverlap,
@@ -141,4 +147,96 @@ describe('one ladder across all conditions', () => {
       expect(verified.worst.leastPower.power).toBeCloseTo(8 / 9, 5);
     },
   );
+});
+
+describe('band-selective import, measured builds and radio impedance', () => {
+  const file =
+    '# MHz S RI R 50\n2000 1.12 0\n2400 .4 0\n2448 .6 .1\n2483 .4 .1\n2484 .2 .3\n3000 1.05 0';
+  it('excludes bad outside points only by explicit selection, preserving the exact Wi-Fi upper edge', () => {
+    expect(() => readAntenna('load.S1P', file)).toThrow(/passive/);
+    const c = readAntenna('load.S1P', file, WIFI_24);
+    expect(c.points.map((p) => p.frequency)).toEqual([2400e6, 2448e6, 2483e6, 2483.5e6]);
+    expect(c.points.at(-1)!.gamma.re).toBeCloseTo(0.3, 13);
+    expect(c.points.at(-1)!.gamma.im).toBeCloseTo(0.2, 13);
+    for (const invalid of ['2448 .6', '2484 .2'])
+      expect(() =>
+        readAntenna('load.s1p', file.replace(invalid, invalid.slice(0, 5) + '1.01'), WIFI_24),
+      ).toThrow(/passive/);
+    expect(() => readAntenna('load.s1p', file.replace('2448', '2399'), WIFI_24)).toThrow(
+      /ascending|increasing/,
+    );
+    expect(() => readAntenna('load.s1p', file, { start: 1e9, stop: 2.5e9 })).toThrow(/cover/);
+  });
+  it('excludes populated boards from the objective and intersection even when enabled', () => {
+    const b = { ...readAntenna('pcb.s1p', file, WIFI_24), built: true };
+    const study = vswr(b, low);
+    expect(antennaOverlap(study.conditions)).toEqual({ start: 900e6, stop: 1100e6 });
+    expect(assessAntennas([], 50, study).cost).toBeCloseTo(1 / 3, 12);
+    expect(() => antennaGrid(vswr(b))).toThrow(/bare/);
+  });
+  it('matches the conjugate source and keeps the actual impedance on the chart', () => {
+    // gamma = -1/5 - j2/5 represents 25 - j25 ohm at 50 ohm
+    const c = readAntenna('c.s1p', '# MHz S RI R 50\n900 -.2 -.4\n1100 -.2 -.4');
+    const result = assessAntennas([], 25, { ...vswr(c), sourceX: 25 });
+    expect(result.worst.worstMatch.input.im).toBeCloseTo(-25, 12);
+    expect(result.cost).toBeLessThan(1e-13);
+    expect(result.worst.leastPower.power).toBeCloseTo(1, 12);
+    const wrong = assessAntennas([], 25, { ...vswr(c), sourceX: -25 });
+    expect(wrong.worst.leastPower.power).toBeCloseTo(0.5, 12);
+  });
+});
+
+describe('discrete antenna search', () => {
+  const ladder = {
+    frequency: 1e9,
+    z0: 50,
+    load: complex(50),
+    elements: [
+      { kind: 'L', orientation: 'series', value: 3e-9 },
+      { kind: 'C', orientation: 'shunt', value: 2.1234567e-12 },
+    ] as Element[],
+  };
+  it.each(['vswr', 'power'] as const)(
+    'enumerates the whole list and keeps fixed positions for %s',
+    (goal) => {
+      const study = { ...vswr(low, high), goal, sourceX: -15 };
+      const L = antennaValues('2.7, 1.8 1.8 3.9', 1e-9);
+      const stock = { kind: 'values' as const, L, C: [3e-12, 4e-12] };
+      const r = searchAntennaStock(ladder, study, stock, [0]);
+      expect(r.evaluations).toBe(3);
+      expect(r.elements[1]).toBe(ladder.elements[1]);
+      expect(r.after).toBe(
+        Math.min(
+          ...L.map(
+            (value) =>
+              assessAntennas(
+                [{ kind: 'L', orientation: 'series', value }, ladder.elements[1]!],
+                50,
+                study,
+              ).cost,
+          ),
+        ),
+      );
+      expect(searchAntennaStock(ladder, study, stock, [1, 0]).evaluations).toBe(6);
+      expect(() => antennaValues('0.7 invalid', 1e-12)).toThrow();
+    },
+  );
+  it('uses candidate S2P data by part number, never fitted-only approximations or out-of-range parts', () => {
+    const parts = SYNTHETIC_PARTS.map(syntheticPart);
+    const c = parts.find((p) => p.type === 'C')!;
+    const study = vswr(low);
+    const stock = {
+      kind: 'library' as const,
+      parts: [c, withoutData(c), { ...c, range: [2e9, 4e9] as const }],
+    };
+    const r = searchAntennaStock(ladder, study, stock, [1]);
+    expect(r.evaluations).toBe(1);
+    expect(r.elements[1]).toMatchObject({
+      kind: 'part',
+      part: { partNumber: c.partNumber },
+      orientation: 'shunt',
+    });
+    expect(r.after).toBeCloseTo(assessAntennas(r.elements, 50, study).cost, 12);
+    expect(() => searchAntennaStock(ladder, study, stock, [0])).toThrow(/No L candidates/);
+  });
 });

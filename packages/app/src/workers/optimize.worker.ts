@@ -5,6 +5,8 @@
  */
 import {
   antennaCost,
+  searchAntennaStock,
+  type AntennaStock,
   antennaGrid,
   type AntennaStudy,
   interpolatedLoad,
@@ -31,6 +33,7 @@ export interface OptimizeRequest {
   readonly loads?: readonly SweepLoad[];
   /** Multiple S1P conditions replace the single design load in this mode. */
   readonly antennas?: AntennaStudy;
+  readonly stock?: AntennaStock;
 }
 
 export type OptimizeMessage =
@@ -46,6 +49,13 @@ const post = (message: OptimizeMessage): void => self.postMessage(message);
 
 self.onmessage = (e: MessageEvent<OptimizeRequest>): void => {
   const { ladder, frequencies, options, limits, loads, antennas } = e.data;
+  if (antennas && e.data.stock) {
+    const result = searchAntennaStock(ladder, antennas, e.data.stock, options?.indices ?? [], (p) =>
+      post({ type: 'progress', ...p }),
+    );
+    post({ type: 'result', result });
+    return;
+  }
   const load =
     loads && loads.length >= 2 ? interpolatedLoad(loads, { z0: ladder.z0 }) : ladder.load;
   const grid = antennas ? antennaGrid(antennas) : null;
@@ -53,7 +63,9 @@ self.onmessage = (e: MessageEvent<OptimizeRequest>): void => {
     ...options,
     load,
     ...(limits && limits.length > 0 ? { cost: limitCost(ladder, limits, frequencies, load) } : {}),
-    ...(antennas && grid ? { cost: antennaCost(grid, ladder.z0, antennas.goal) } : {}),
+    ...(antennas && grid
+      ? { cost: antennaCost(grid, ladder.z0, antennas.goal, antennas.sourceX) }
+      : {}),
     onProgress: (p) => post({ type: 'progress', ...p }),
   });
   post({ type: 'result', result });
