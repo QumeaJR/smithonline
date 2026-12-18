@@ -220,17 +220,15 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
         ? null
         : benchRequest(design, recorded, parts, fixed, inventory, library);
       const conditions = study.conditions.map((c) => (c === build ? recorded : c));
-      useDesignStore
-        .getState()
-        .step(
-          'Recorded fitted parts for this build',
-          (d) => ({
-            ...d,
-            ...(checkOnly ? {} : { antennaInventory: inventory }),
-            antennas: { ...study, conditions },
-          }),
-          { undo: true },
-        );
+      useDesignStore.getState().step(
+        'Recorded fitted parts for this build',
+        (d) => ({
+          ...d,
+          ...(checkOnly ? {} : { antennaInventory: inventory }),
+          antennas: { ...study, conditions },
+        }),
+        { undo: true },
+      );
       const saved = useDesignStore.getState().design;
       if (saved.antennas?.conditions !== conditions)
         throw new Error('Unable to save the fitted parts.');
