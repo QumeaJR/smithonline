@@ -45,7 +45,7 @@ export type OverlayHandler = (overlay: AntennaOverlay | null) => void;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const color = (i: number) => ANTENNA_COLORS[i]!;
-const rangeText = (b: AntennaBand) => fmtFrequency(b.start) + ' – ' + fmtFrequency(b.stop);
+const rangeText = (b: AntennaBand) => fmtFrequency(b.start) + ' to ' + fmtFrequency(b.stop);
 
 function report(design: Design, study: AntennaStudy) {
   try {
@@ -158,7 +158,7 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
             if (file.size > 2 * 1024 * 1024) throw new Error('File exceeds 2 MiB.');
             return readAntenna(file.name, await file.text());
           } catch (e) {
-            throw new Error(file.name + ' — ' + message(e), { cause: e });
+            throw new Error(file.name + ' · ' + message(e), { cause: e });
           }
         }),
       );
@@ -296,7 +296,7 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
             Synthetic board, enclosure and hand loads near 1 GHz.{' '}
             {design.elements.length
               ? 'Keeps your ladder.'
-              : 'Includes an L–C–L ladder with a fixed capacitor.'}
+              : 'Includes an L-C-L ladder with a fixed capacitor.'}
           </p>
         </div>
       )}
@@ -416,7 +416,7 @@ export function AntennaMatcher({ onOverlay }: { onOverlay: OverlayHandler | unde
                   )
                 }
               >
-                Add L–C pair
+                Add L-C pair
               </Button>
             </div>
           )}
