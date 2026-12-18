@@ -12,6 +12,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { addTraces, compareBands } from '../src/lib/antennaWorkflow';
 import { readRawAntenna } from '@smithonline/core';
 import { AntennaImport } from '../src/components/AntennaImport';
+import { openImportText, useImported } from '../src/lib/importDialog';
 import { BandOptimizer } from '../src/components/BandOptimizer';
 import { antennaDemo, pcbLadder } from '../src/lib/antenna';
 import { emptyDesign } from '../src/lib/design';
@@ -163,6 +164,18 @@ it('round-trips all measurements, sub-band and toggles in files but omits them f
 });
 
 const sweep = '# MHz S RI R 50\n2000 1.1 0\n2400 -.3 .1\n2450 -.5 .2\n2483.5 -.3 0\n3000 1.11 0';
+it('routes user S1P files to the wizard without changing the row import lesson', () => {
+  const name = 'antenna-2g4-synthetic.s1p';
+  try {
+    openImportText(name, sweep, 'lesson');
+    expect(useImported.getState().imported?.file).not.toHaveProperty('onePortText');
+    openImportText(name, sweep);
+    expect(useImported.getState().imported?.file).toMatchObject({ onePortText: sweep });
+  } finally {
+    useImported.setState({ imported: null });
+  }
+});
+
 it('opens the full S1P, proposes Wi-Fi, previews stock and compares a build without a second ladder', async () => {
   state().init(emptyDesign());
   const onAntenna = vi.fn();

@@ -36,6 +36,7 @@ export function showImported(file: ImportedFile): void {
 export function openImportText(
   fileName: string,
   text: string,
+  origin: 'file' | 'lesson' = 'file',
 ): { note: string; dialog: boolean; twoPort: boolean } {
   const store = useDesignStore.getState();
   let parsed: ImportedFile;
@@ -73,7 +74,9 @@ export function openImportText(
       : `${fileName}: device parameters at ${hz(frequency)} are in the two-port panel`;
   }
   showImported(
-    parsed.kind === 'rows' && /\.s1p$/i.test(fileName) ? { ...parsed, onePortText: text } : parsed,
+    origin === 'file' && parsed.kind === 'rows' && /\.s1p$/i.test(fileName)
+      ? { ...parsed, onePortText: text }
+      : parsed,
   );
   return { note, dialog: true, twoPort: parsed.kind === 'twoPort' };
 }
