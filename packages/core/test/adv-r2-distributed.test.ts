@@ -35,9 +35,9 @@ function overInside(
   return null;
 }
 
-describe('adv r2: exactBand against a dense scan', () => {
+describe('adv r2: transformer band against a dense scan', () => {
   it(
-    'the reported band never covers a frequency where |Gamma| is above the limit (1e-3 scan step skipping narrow excursions)',
+    'the reported band never covers a frequency where |Gamma| is above the limit',
     { timeout: 600000 },
     () => {
       const bad: string[] = [];
@@ -79,7 +79,7 @@ describe('adv r2: exactBand against a dense scan', () => {
     expect(zero).toEqual([]);
   });
 
-  it('a ripple just over the limit inside the band does not collapse the band far below the theory band without the warning (peak <= 1.1 gammaMax)', () => {
+  it('a ripple just over the limit inside the band does not collapse the band far below the theory band (peak <= 1.1 gammaMax)', () => {
     const collapsed: string[] = [];
     for (const ratio of [1.2, 1.5, 2, 3])
       for (const g of [0.01, 0.05, 0.1])
@@ -90,7 +90,7 @@ describe('adv r2: exactBand against a dense scan', () => {
             gammaMax: g,
           });
           if (t.theoryBandwidth === null || t.bandwidth === null) continue;
-          // The UI warns only when peakGamma > 1.1 gammaMax.
+          // Compare to the textbook band where its peak error is small.
           if (t.peakGamma <= 1.1 * g && t.bandwidth < 0.8 * t.theoryBandwidth)
             collapsed.push(
               `ratio ${ratio} g ${g} N ${n}: exact ${(t.bandwidth * 100).toFixed(1)} % vs theory ${(t.theoryBandwidth * 100).toFixed(1)} %, peak ${t.peakGamma.toFixed(4)}`,
@@ -221,10 +221,7 @@ describe('adv r2: the exact bands as a list the user ranks', () => {
     expect(shrinking([1.5, 2, 4, 10], [0.005, 0.01, 0.05, 0.2])).toEqual([]);
   });
 
-  // Known limit, QA round 2: at 100:1, or at |Γ| 0.001 on 10:1, the small-reflection
-  // synthesis itself is too coarse and an odd N can list a narrower band than N - 1. The
-  // bands listed are true for the lines built; an exact synthesis (Riblet) would remove it.
-  it.fails('one more section never lists a narrower band at 100:1 or at Max |Γ| 0.001', () => {
+  it('one more section never lists a narrower band at 100:1 or at Max |Γ| 0.001', () => {
     expect([...shrinking([100], [0.001, 0.005, 0.01]), ...shrinking([10], [0.001])]).toEqual([]);
   });
 });

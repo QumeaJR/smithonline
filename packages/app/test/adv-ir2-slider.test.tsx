@@ -103,22 +103,34 @@ describe('adv ir2 slider trailing change', () => {
     expect(re()).toBe(60);
   });
 
-  // Accepted (QA round 2): an assistive step in the same task as a programmatic change is theoretical.
-  it.fails(
-    'a step to the released value right after a programmatic change is not swallowed',
-    () => {
-      vi.useFakeTimers();
-      render(<LoadSlider />);
-      fireEvent.pointerDown(slider(), { pointerId: 1 });
-      change(60);
-      fireEvent.pointerUp(window, { pointerId: 1 });
-      act(() => state().setLoad(complex(59, 0)));
-      // an AT increment from 59 lands on 60 again in the same task
-      change(60);
-      act(() => vi.advanceTimersByTime(KEY_COALESCE_MS + 10));
-      expect(re()).toBe(60);
-    },
-  );
+  it('a step to the released value right after a programmatic change is not swallowed', () => {
+    vi.useFakeTimers();
+    render(<LoadSlider />);
+    fireEvent.pointerDown(slider(), { pointerId: 1 });
+    change(60);
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    act(() => state().setLoad(complex(59, 0)));
+    // an AT increment from 59 lands on 60 again in the same task
+    change(60);
+    act(() => vi.advanceTimersByTime(KEY_COALESCE_MS + 10));
+    expect(re()).toBe(60);
+  });
+
+  it('ends a drag on window focus loss when pointerup may never arrive', () => {
+    vi.useFakeTimers();
+    render(<LoadSlider />);
+    fireEvent.pointerDown(slider(), { pointerId: 1 });
+    change(60);
+    fireEvent.blur(window);
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    change(61);
+    act(() => vi.advanceTimersByTime(KEY_COALESCE_MS + 10));
+    expect(steps()).toBe(2);
+    act(() => state().undo());
+    expect(re()).toBe(60);
+    act(() => state().undo());
+    expect(re()).toBe(50);
+  });
 
   it('released stays set only for one task: a change 1 ms later is a real step', () => {
     vi.useFakeTimers();
@@ -133,23 +145,22 @@ describe('adv ir2 slider trailing change', () => {
     expect(re()).toBe(60);
   });
 
-  // Accepted (QA round 2): a pointer drag keeps the focus on the slider, so a blur mid-drag is theoretical.
-  it.fails(
-    'blur in the middle of a drag, then the drag continues: each later move is not its own step',
-    () => {
-      vi.useFakeTimers();
-      render(<LoadSlider />);
-      const before = steps();
-      fireEvent.pointerDown(slider(), { pointerId: 1 });
-      change(60);
-      fireEvent.blur(slider());
-      act(() => vi.advanceTimersByTime(1));
-      change(70);
-      act(() => vi.advanceTimersByTime(KEY_COALESCE_MS + 10));
-      change(80);
-      act(() => vi.advanceTimersByTime(KEY_COALESCE_MS + 10));
-      fireEvent.pointerUp(window, { pointerId: 1 });
-      expect(steps() - before).toBeLessThanOrEqual(2);
-    },
-  );
+  it('blur in the middle of a drag, then the drag continues: each later move is not its own step', () => {
+    vi.useFakeTimers();
+    render(<LoadSlider />);
+    const before = steps();
+    fireEvent.pointerDown(slider(), { pointerId: 1 });
+    change(60);
+    fireEvent.blur(slider());
+    act(() => vi.advanceTimersByTime(1));
+    change(70);
+    act(() => vi.advanceTimersByTime(KEY_COALESCE_MS + 10));
+    change(80);
+    act(() => vi.advanceTimersByTime(KEY_COALESCE_MS + 10));
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(steps() - before).toBe(1);
+    expect(re()).toBe(80);
+    act(() => state().undo());
+    expect(re()).toBe(50);
+  });
 });

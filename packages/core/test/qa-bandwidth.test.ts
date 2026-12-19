@@ -36,15 +36,33 @@ describe('qa bandwidth: search range', () => {
     expect(bw?.highOpen).toBe(false);
   });
 
-  it('a min at or above the centre, zero, negative, NaN or Infinity falls back to centre / 8', () => {
-    for (const min of [F0, 2 * F0, 0, -1, NaN, Infinity]) {
-      expect(usableBandwidth(() => 1.1, F0, 2, { min })?.low).toBe(F0 / 8);
+  it('rejects invalid explicit limits, including one-sided ranges excluding the centre', () => {
+    for (const min of [2 * F0, 0, -1, NaN, Infinity]) {
+      expect(usableBandwidth(() => 1.1, F0, 2, { min })).toBeNull();
+    }
+    for (const max of [F0 / 2, 0, NaN, Infinity, -5]) {
+      expect(usableBandwidth(() => 1.1, F0, 2, { max })).toBeNull();
     }
   });
 
-  it('a max at or below the centre, zero, negative, NaN or Infinity falls back to centre * 8', () => {
-    for (const max of [F0, F0 / 2, 0, NaN, Infinity, -5]) {
-      expect(usableBandwidth(() => 1.1, F0, 2, { max })?.high).toBe(F0 * 8);
+  it('honours a centre at either endpoint without evaluating past it', () => {
+    for (const [min, max] of [
+      [F0, 2 * F0],
+      [F0 / 2, F0],
+    ] as const) {
+      const seen: number[] = [];
+      const bw = usableBandwidth(
+        (f) => {
+          seen.push(f);
+          return 1.1;
+        },
+        F0,
+        2,
+        { min, max, checkpoints: [F0 / 4, 4 * F0] },
+      );
+      expect(bw).toEqual({ low: min, high: max, span: max - min, lowOpen: true, highOpen: true });
+      expect(Math.min(...seen)).toBe(min);
+      expect(Math.max(...seen)).toBe(max);
     }
   });
 

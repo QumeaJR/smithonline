@@ -408,8 +408,7 @@ export function buildXmlsc(ladder: Ladder, options: XmlscBuildOptions = {}): Xml
   const tp = options.twoPort;
   if (tp) {
     const st = stability(tp.s);
-    // With S12 = 0 there is no stability circle (K is infinite); the gain
-    // record still needs a number for Gmax, so a non-finite MAG is left out.
+    // With S12 = 0 there is no stability circle (K is infinite).
     if (options.stabilityCircles && Number.isFinite(st.k)) {
       const src = sourceStabilityCircle(tp.s);
       const load = loadStabilityCircle(tp.s);
@@ -417,6 +416,8 @@ export function buildXmlsc(ladder: Ladder, options: XmlscBuildOptions = {}): Xml
         [1, src],
         [2, load],
       ] as const) {
+        // This legacy format can only encode inside/outside a circle.
+        if (c.kind !== 'circle') continue;
         stabilityCircles.push({
           visible: true,
           highlight: false,
@@ -429,7 +430,6 @@ export function buildXmlsc(ladder: Ladder, options: XmlscBuildOptions = {}): Xml
       }
     }
     const gmaxValue = gmaxDb(tp.s);
-    const gmax = Number.isFinite(gmaxValue) ? gmaxValue : 0;
     for (const g of options.gainCircles ?? []) {
       gainCircles.push({
         plane: g.plane,
@@ -440,7 +440,9 @@ export function buildXmlsc(ladder: Ladder, options: XmlscBuildOptions = {}): Xml
         s: tp.s,
         k: st.k,
         gainDb: g.gainDb,
-        gmaxDb: gmax,
+        // The XML double permits NaN. Preserve the requested circle and
+        // S-parameters even when the device has no valid gain ceiling.
+        gmaxDb: gmaxValue,
         frequency: f,
         marked: false,
       });

@@ -1,6 +1,7 @@
 import {
   complex,
   ladderFromXmlsc,
+  primaryValueOf,
   readXmlsc,
   sweepValues,
   type Complex,
@@ -32,9 +33,18 @@ export type DesignElement = Element & {
   readonly id: string;
   readonly color: string;
   readonly locked?: boolean;
+  /** Hold the nominal value in Optimize band. Independent of realization and tolerance. */
+  readonly fixedForOptimization?: boolean;
   /** Free text kept with the element, for example the winding of an inductor. */
   readonly note?: string;
 };
+
+/** Keep the original ladder indices. Fixed parts still participate in every evaluation. */
+export function optimizationIndices(elements: readonly DesignElement[]): number[] {
+  return elements.flatMap((el, i) =>
+    !el.fixedForOptimization && primaryValueOf(el) !== null ? [i] : [],
+  );
+}
 
 /** Source power and the largest voltage and current each part kind may see. */
 export interface StressSettings {

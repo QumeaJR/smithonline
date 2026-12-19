@@ -14,7 +14,7 @@ import {
   useState,
   type RefObject,
 } from 'react';
-import type { ChartCircle } from '../lib/circles';
+import { stabilityPath, type ChartCircle } from '../lib/circles';
 import { datapointLabel, fmtComplex, fmtFrequency, fmtNum } from '../lib/format';
 import { capturePointer, useCoarsePointer } from '../lib/pointer';
 import { prefersReducedMotion } from '../lib/motion';
@@ -436,6 +436,61 @@ function pathOf(points: readonly Complex[], z0: number): string {
     gap = false;
   }
   return d;
+}
+
+/** Keep the marker on the trace. Only the text moves when the two ends meet. */
+function frequencyEnds(
+  sweep: readonly SweepPoint[],
+  z0: number,
+  view: View,
+  font: number,
+  marker: number,
+) {
+  // A measured part can be missing data at either end.
+  const valid = (p: SweepPoint) => drawable(zToGamma(p.zin, z0));
+  const first = sweep.findIndex(valid);
+  if (first < 0) return null;
+  let last = sweep.length - 1;
+  while (last > first && !valid(sweep[last]!)) last--;
+  const labels = (first === last ? [first] : [first, last]).map((index) => {
+    const p = sweep[index]!;
+    const g = zToGamma(p.zin, z0);
+    const text = fmtFrequency(p.frequency);
+    const width = font * 0.6 * text.length;
+    // Datapoint names normally sit to the right. Prefer the left if it fits.
+    const left = g.re - marker * 0.044 - width > view.cx - view.half;
+    const x = g.re + (left ? -1 : 1) * marker * 0.044;
+    // Leave the top right corner of a marker free for its datapoint label.
+    const y = -g.im + (left || -g.im > view.cy + view.half - 2 * font ? 0 : font * 1.2);
+    return { x, y, g, left, text, start: left ? x - width : x, stop: left ? x : x + width };
+  });
+  const [a, b] = labels;
+  if (a && b && Math.abs(a.y - b.y) < font * 1.15 && a.start < b.stop && b.start < a.stop) {
+    const [top, bottom] = a.y <= b.y ? [a, b] : [b, a];
+    const mid = Math.min(
+      view.cy + view.half - font * 1.2,
+      Math.max(view.cy - view.half + font * 1.2, (a.y + b.y) / 2),
+    );
+    top.y = mid - font * 0.6;
+    bottom.y = mid + font * 0.6;
+  }
+  return labels.map(({ x, y, g, left, text }, i) => (
+    <g key={i}>
+      <circle cx={g.re} cy={-g.im} r={0.014 * (view.half / HOME.half)} className="sweep-end" />
+      <text
+        x={x}
+        y={y + font * 0.35}
+        textAnchor={left ? 'end' : 'start'}
+        fontSize={font * 0.85}
+        paintOrder="stroke"
+        stroke="var(--surface)"
+        strokeLinejoin="round"
+        strokeWidth={font * 0.28}
+      >
+        {text}
+      </text>
+    </g>
+  ));
 }
 
 /** True when a reflection coefficient can be drawn (a node without a value gives NaN). */
@@ -1187,6 +1242,25 @@ export function SmithChart({
             return [x, yy];
           };
           return deviceCircles.map((c, i) => {
+            if ('line' in c || (c.kind === 'stability' && c.circle.radius >= 50)) {
+              const path = stabilityPath(c);
+              if (!path) return null;
+              const [lx, ly] = apart(path.label.re, -path.label.im - 0.02 * k);
+              return (
+                <g key={i} className="stability">
+                  <path d={path.d} vectorEffect="non-scaling-stroke" fill="none" />
+                  <text
+                    x={lx}
+                    y={ly}
+                    textAnchor="middle"
+                    fontSize={fontSize * 0.85}
+                    strokeWidth={0.01 * k}
+                  >
+                    {c.label}
+                  </text>
+                </g>
+              );
+            }
             const { center, radius } = c.circle;
             if (!(radius < 50)) return null;
             // Label at the top of the circle; a stability circle that dwarfs the
@@ -1345,23 +1419,7 @@ export function SmithChart({
             )}
             vectorEffect="non-scaling-stroke"
           />
-          {(() => {
-            // The ends of the part of the sweep that has a value: past a library part's data
-            // the points have none, and the marker sits where the drawn curve ends.
-            const shown = sweep.filter((p) => drawable(zToGamma(p.zin, z0)));
-            return shown.length > 0 ? [shown[0], shown[shown.length - 1]] : [];
-          })().map((p, i) => {
-            if (!p) return null;
-            const g = zToGamma(p.zin, z0);
-            return (
-              <g key={i}>
-                <circle cx={g.re} cy={-g.im} r={0.014 * k} className="sweep-end" />
-                <text x={g.re + 0.025 * k} y={-g.im + fontSize * 0.35} fontSize={fontSize * 0.85}>
-                  {fmtFrequency(p.frequency)}
-                </text>
-              </g>
-            );
-          })}
+          {frequencyEnds(sweep, z0, view, fontSize, mk)}
         </g>
       )}
 

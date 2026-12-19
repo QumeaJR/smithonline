@@ -227,13 +227,18 @@ function round(v: number): number {
   return Number(v.toPrecision(6));
 }
 
+// Rounding the frequency axis can collapse a narrow band to a single point.
+// This includes imported rows, line reference frequencies and limit edges.
+const FREQUENCY_KEYS = new Set(['frequency', 'refFrequency', 'start', 'stop', 'f1', 'f2']);
+
 function roundDeep<T>(value: T): T {
   if (typeof value === 'number') return round(value) as T;
   if (Array.isArray(value)) return value.map(roundDeep) as T;
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v !== undefined) out[k] = roundDeep(v);
+      if (v !== undefined)
+        out[k] = typeof v === 'number' && FREQUENCY_KEYS.has(k) ? v : roundDeep(v);
     }
     return out as T;
   }
@@ -269,6 +274,8 @@ export function encodeDesign(design: Design, options: EncodeOptions = {}): strin
   // build is (linkBuild): the reader always takes what the writer wrote.
   rounded.elements = rounded.elements.map((el, i) => {
     const own = elements[i];
+    // A pinned value must survive opening a compact link unchanged.
+    if (own?.fixedForOptimization) return own;
     return own && !isElement(el) && isElement(own) ? own : el;
   });
   if (options.partData) {
@@ -290,7 +297,11 @@ export function encodeDesign(design: Design, options: EncodeOptions = {}): strin
           points: measurement.points.map((q) => ({ frequency: q.frequency, z: roundDeep(q.z) })),
         };
   }
-  const json = JSON.stringify({ v: 1, ...rounded });
+  return encodePayload(rounded);
+}
+
+function encodePayload(design: object): string {
+  const json = JSON.stringify({ v: 1, ...design });
   return toBase64Url(new TextEncoder().encode(json));
 }
 
@@ -302,7 +313,7 @@ function positive(v: unknown): v is number {
 }
 
 /**
- * The build as a link or file writes it: six significant figures, the board compact. Where the
+ * The build as a link writes it: six significant figures, the board compact. Where the
  * rounding would make a number one the reader refuses (a value on the edge of its range), the
  * build is written at full precision, so the reader always takes what the writer wrote.
  */
@@ -532,7 +543,13 @@ export function elementsOf(raw: unknown): Element[] | null {
         } as Element)
       : el.kind === 'microstrip'
         ? ({
-            ...pick(el as unknown as Record<string, unknown>, ['id', 'color', 'note', 'locked']),
+            ...pick(el as unknown as Record<string, unknown>, [
+              'id',
+              'color',
+              'note',
+              'locked',
+              'fixedForOptimization',
+            ]),
             kind: 'microstrip',
             width: el.width,
             length: el.length,
@@ -688,7 +705,13 @@ export function designFileObject(design: Design): {
   return {
     app: DESIGN_FILE_APP,
     version: 1,
-    design: encodeDesign(design, { partData: true, measurement: true }),
+    // Files and projects have no URL budget. Keep full precision and preserve
+    // the compact reader's convention for a nameless preset stackup.
+    design: encodePayload(
+      design.build?.board
+        ? { ...design, build: { ...design.build, board: compactBoard(design.build.board) } }
+        : design,
+    ),
   };
 }
 

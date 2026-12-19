@@ -8,6 +8,7 @@ import {
   complex,
   limitCost,
   limitStatus,
+  OPTIMIZE_FAIL,
   readTouchstone,
   usableBandwidth,
   type Ladder,
@@ -151,9 +152,9 @@ describe('qa r2: limitCost', () => {
     expect(cost([])).toBeCloseTo(10, 9);
   });
 
-  it('an area with NaN edges contributes nothing and the band frequencies still count', () => {
+  it('an area with NaN edges cannot pass on the strength of unrelated samples', () => {
     const l = { ...ladder, load: complex(150, 0) };
-    expect(limitCost(l, [area({ f1: NaN, f2: NaN })], [1.5e9])([])).toBe(0);
+    expect(limitCost(l, [area({ f1: NaN, f2: NaN })], [1.5e9])([])).toBe(OPTIMIZE_FAIL);
   });
 
   it('a min area on VSWR of 1 at a matched ladder is a zero violation, not a breach', () => {
@@ -215,9 +216,8 @@ describe('qa r2: usableBandwidth', () => {
     expect(calls).toBe(1 + 2 * 1e5);
   });
 
-  it('min equal to max (both between centre and ends) falls back on the side that encloses nothing', () => {
-    const b = usableBandwidth(() => 1, 1e9, 2, { min: 2e9, max: 2e9 })!;
-    expect(b.low).toBe(1e9 / 8);
-    expect(b.high).toBe(2e9);
+  it('a zero-width search range cannot establish a bandwidth', () => {
+    for (const min of [1e9, 2e9])
+      expect(usableBandwidth(() => 1, 1e9, 2, { min, max: min })).toBeNull();
   });
 });

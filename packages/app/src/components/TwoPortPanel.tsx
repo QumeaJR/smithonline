@@ -5,7 +5,6 @@ import {
   gmaxDb,
   linearToDb,
   loadStabilityCircle,
-  mag,
   msg,
   polarDeg,
   sourceStabilityCircle,
@@ -16,7 +15,7 @@ import {
   type SParameters,
 } from '@smithonline/core';
 import { useState } from 'react';
-import { GAIN_TYPE_LABELS } from '../lib/circles';
+import { GAIN_TYPE_LABELS, stableSide } from '../lib/circles';
 import type { GainCircleType } from '../lib/design';
 import { TIPS } from '../lib/tips';
 import { fmtDeg, fmtFrequency, fmtNum } from '../lib/format';
@@ -36,7 +35,7 @@ const DEFAULT_S: SParameters = {
 const DEFAULT_NOISE: NoiseParameters = { nfMinDb: 1, gammaOpt: polarDeg(0.4, 60), rn: 0.3 };
 
 /** The tooltips of the stability and gain figures (docs/09 section 5). */
-const K_TIP = 'K, mu: stability tests (above 1: stable)';
+const K_TIP = 'Unconditional stability requires K > 1 and |Δ| < 1, or μ > 1';
 const MAG_TIP = 'MAG: maximum available gain';
 const MSG_TIP = 'MSG: maximum stable gain when K is below 1';
 
@@ -68,6 +67,8 @@ export function TwoPortPanel() {
   const u = unilateralGain(tp.s);
   const match = conjugateMatch(tp.s);
   const gmax = gmaxDb(tp.s);
+  const hasMag = st.k >= 1 && !Number.isNaN(gmax);
+  const msgDb = linearToDb(msg(tp.s));
   const setS = (key: keyof SParameters, value: Complex): void =>
     setTwoPort({ ...tp, s: { ...tp.s, [key]: value } });
   const setNoise = (noise: NoiseParameters | null): void => setTwoPort({ ...tp, noise });
@@ -162,15 +163,22 @@ export function TwoPortPanel() {
         &nbsp; <abbr title={K_TIP}>&#956;</abbr> {fmtNum(st.mu, 3)} &nbsp;{' '}
         <abbr title={K_TIP}>&#956;&#8242;</abbr> {fmtNum(st.muPrime, 3)}
         <br />
-        <abbr title={st.k >= 1 ? MAG_TIP : MSG_TIP}>{st.k >= 1 ? 'MAG' : 'MSG'}</abbr>{' '}
-        {fmtNum(gmax, 3)} dB
-        {st.k >= 1 && (
+        {Number.isNaN(gmax) ? (
+          'MAG unavailable'
+        ) : (
           <>
-            {' '}
-            &nbsp; <abbr title={MSG_TIP}>MSG</abbr> {fmtNum(linearToDb(msg(tp.s)), 3)} dB
+            <abbr title={hasMag ? MAG_TIP : MSG_TIP}>{hasMag ? 'MAG' : 'MSG'}</abbr>{' '}
+            {fmtNum(gmax, 3)} dB
           </>
         )}
-        {Number.isNaN(mag(tp.s)) ? ' (potentially unstable)' : ''} &nbsp; U {fmtNum(u.u, 3)}
+        {hasMag && Number.isFinite(msgDb) && (
+          <>
+            {' '}
+            &nbsp; <abbr title={MSG_TIP}>MSG</abbr> {fmtNum(msgDb, 3)} dB
+          </>
+        )}
+        {!hasMag ? ' (potentially unstable)' : st.k === 1 ? ' (stability boundary)' : ''} &nbsp; U{' '}
+        {fmtNum(u.u, 3)}
         {match && (
           <>
             <br />
@@ -187,9 +195,8 @@ export function TwoPortPanel() {
           onChange={(e) => setShowStability(e.target.checked)}
         />
         <span className="sw" style={{ background: 'var(--stab)' }} />
-        Stability circles: input plane stable{' '}
-        {sourceStabilityCircle(tp.s).stableInside ? 'inside' : 'outside'}, output plane stable{' '}
-        {loadStabilityCircle(tp.s).stableInside ? 'inside' : 'outside'}
+        Stability circles: input plane stable {stableSide(sourceStabilityCircle(tp.s))}, output
+        plane stable {stableSide(loadStabilityCircle(tp.s))}
         {st.unconditionallyStable ? ' (unconditionally stable)' : ''}
       </label>
 
@@ -325,12 +332,14 @@ function GainInput({ gmax, onAdd }: { gmax: number; onAdd: (gainDb: number) => v
   };
   return (
     <div className="row">
-      <span className="muted small">Gmax {fmtNum(gmax, 2)} dB. Circle gain in dB:</span>
+      <span className="muted small">
+        {Number.isFinite(gmax) && `Gmax ${fmtNum(gmax, 2)} dB. `}Circle gain in dB
+      </span>
       <input
         className="value-input"
         style={{ width: '4.5em' }}
         value={text}
-        placeholder={fmtNum(gmax - 1, 1)}
+        placeholder={Number.isFinite(gmax) ? fmtNum(gmax - 1, 1) : 'dB'}
         aria-label="Add gain circle"
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && add()}

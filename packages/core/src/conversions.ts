@@ -16,11 +16,13 @@ import {
   csub,
   cargDeg,
   ONE,
+  isInfiniteReactance,
   type Complex,
 } from './complex.js';
 
 /** Gamma = (Z - Z0) / (Z + Z0). */
 export function zToGamma(z: Complex, z0: number): Complex {
+  if (isInfiniteReactance(z)) return ONE;
   return cdiv(csub(z, complex(z0)), cadd(z, complex(z0)));
 }
 
@@ -41,6 +43,7 @@ export function yToZ(y: Complex): Complex {
 
 /** Gamma = (Y0 - Y) / (Y0 + Y) with Y0 = 1 / Z0. */
 export function yToGamma(y: Complex, z0: number): Complex {
+  if (isInfiniteReactance(y)) return complex(-1);
   const y0 = complex(1 / z0);
   return cdiv(csub(y0, y), cadd(y0, y));
 }
@@ -95,14 +98,18 @@ export interface DatapointInfo {
 
 export function datapointInfo(z: Complex, z0: number): DatapointInfo {
   const gamma = zToGamma(z, z0);
-  const gammaMag = cabs(gamma);
+  // A finite pure reactance lies exactly on the rim. A one-ulp error here
+  // would turn total reflection into a large but finite VSWR and loss.
+  const gammaMag =
+    z.re === 0 && Number.isFinite(z.im) && z0 > 0 && Number.isFinite(z0) ? 1 : cabs(gamma);
   return {
     z,
     y: zToY(z),
     gamma,
     gammaMag,
     gammaAngleDeg: gammaMag === 0 ? 0 : cargDeg(gamma),
-    vswr: vswr(gammaMag),
+    // A missing datapoint (e.g. past a part's data) is distinct from a short.
+    vswr: Number.isNaN(gammaMag) ? NaN : vswr(gammaMag),
     returnLossDb: returnLossDb(gammaMag),
     mismatchLossDb: mismatchLossDb(gammaMag),
     q: qFactor(z),

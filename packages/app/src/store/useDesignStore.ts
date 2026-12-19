@@ -1,6 +1,6 @@
 import { track, trackDynamic } from '../lib/analytics/track';
 import type { Complex, Element, LimitArea, PackageId, TouchstoneData } from '@smithonline/core';
-import { formatEngineering } from '@smithonline/core';
+import { formatEngineering, primaryValueOf } from '@smithonline/core';
 import { create } from 'zustand';
 import {
   MAX_DESIGN_NAME,
@@ -288,6 +288,8 @@ interface DesignState {
   setLosses: (patch: Partial<LossSettings>) => void;
   /** Keep an element exact in Realize mode, or release it. */
   toggleLock: (index: number) => void;
+  /** Set or release nominal values for Optimize band in one undoable edit. */
+  setOptimizerFixed: (index: number | 'all', fixed: boolean) => void;
   /** Name the component package of an inductor or capacitor; null removes it. Other kinds are left alone. */
   setPackage: (index: number, pkg: PackageId | null) => void;
   /** Change the Monte Carlo settings. */
@@ -1095,6 +1097,33 @@ export const useDesignStore = create<DesignState>()((rawSet, get) => {
               return el.package === pkg ? el : { ...el, package: pkg };
             }),
           ),
+      );
+    },
+    setOptimizerFixed: (index, fixed) => {
+      const target = index === 'all' ? 'all tunable elements' : get().design.elements[index];
+      if (!target) return;
+      const name =
+        typeof target === 'string' ? target : `${elementName(target)} ${Number(index) + 1}`;
+      get().step(
+        `${fixed ? 'Fixed' : 'Released'} ${name} for Optimize band`,
+        (d) => {
+          let changed = false;
+          const elements = d.elements.map((el, i) => {
+            if (
+              (index !== 'all' && i !== index) ||
+              primaryValueOf(el) === null ||
+              !!el.fixedForOptimization === fixed
+            )
+              return el;
+            changed = true;
+            if (fixed) return { ...el, fixedForOptimization: true };
+            const copy = { ...el };
+            delete copy.fixedForOptimization;
+            return copy;
+          });
+          return changed ? { ...d, elements } : d;
+        },
+        { undo: true },
       );
     },
     toggleLock: (index) => {

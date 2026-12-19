@@ -5,6 +5,7 @@
  */
 import { complex } from '@smithonline/core';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { designCircles, stabilityPath } from '../src/lib/circles';
 import { emptyDesign, identify } from '../src/lib/design';
 import {
   alignToGrid,
@@ -228,4 +229,36 @@ describe('complex import is used', () => {
   it('keeps the helper import live', () => {
     expect(complex(1, 2)).toEqual({ re: 1, im: 2 });
   });
+});
+
+it('leaves MAG blank on the wrong determinant branch and resolves a unilateral device', () => {
+  const data = ['# GHZ S RI R 50', '1 0 0 4 0 0.5 0 0 0', '2 0.2 0 2 0 0 0 0.3 0'].join('\n');
+  const a = analyze(readSPlotFiles('gain.s2p', data)[0]!.data);
+  expect(a.magDb![0]).toBeNaN();
+  expect(a.magDb![1]).toBeCloseTo(6.60747365967, 10);
+});
+
+it('clips straight and near-straight stability boundaries on the chart', () => {
+  const device = (reverse: number) =>
+    designCircles({
+      ...emptyDesign(),
+      showStability: true,
+      twoPort: {
+        s: { s11: complex(0.75), s22: complex(0), s12: complex(reverse), s21: complex(2) },
+        noise: null,
+      },
+    })[0]!;
+  const line = device(0.375);
+  expect(line.label).toContain('Re Γ < 0.6667');
+  const d = stabilityPath(line)!.d.split(' ');
+  expect(d[3]).toBe('L');
+  for (const i of [1, 4]) {
+    expect(Number(d[i])).toBeCloseTo(2 / 3, 14);
+    expect(Math.hypot(Number(d[i]), Number(d[i + 1]))).toBeCloseTo(1, 14);
+  }
+  for (const rev of [0.37501, 0.37499, 0.375 + Number.EPSILON]) {
+    const path = stabilityPath(device(rev))!;
+    expect(path.d).toContain(' Q ');
+    expect(path.label.re).toBeCloseTo(1 / (0.75 + 2 * rev), 9);
+  }
 });

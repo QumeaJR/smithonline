@@ -50,6 +50,22 @@ afterEach(() => {
 });
 
 describe('ladder card controls', () => {
+  it.each([false, true])(
+    'can fix and release a value with Realize off (coarse pointer %s)',
+    (coarse) => {
+      stubPointer(coarse);
+      render(<LiveLadder />);
+      const fix = screen.getByRole('button', { name: 'Fix Series L 1 during optimization' });
+      fireEvent.click(fix);
+      expect(fix.getAttribute('aria-pressed')).toBe('true');
+      const part = useDesignStore.getState().design.elements[0]!;
+      expect(part.fixedForOptimization).toBe(true);
+      expect(part.locked).toBeUndefined();
+      fireEvent.click(fix);
+      expect(useDesignStore.getState().design.elements[0]?.fixedForOptimization).toBeUndefined();
+    },
+  );
+
   it('a fine pointer shows Move up, Move down and Delete inline', () => {
     stubPointer(false);
     render(<LiveLadder />);

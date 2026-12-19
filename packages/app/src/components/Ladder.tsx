@@ -1053,6 +1053,22 @@ function ElementCard({
           >
             Reset
           </Button>
+          <Button
+            size="sm"
+            pressed={!!element.fixedForOptimization}
+            aria-label={`Fix ${elementName(element)} ${index + 1} during optimization`}
+            title={
+              element.fixedForOptimization
+                ? 'Keep this value fixed in Optimize band. Click to release.'
+                : 'Keep this value fixed in Optimize band'
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              useDesignStore.getState().setOptimizerFixed(index, !element.fixedForOptimization);
+            }}
+          >
+            {element.fixedForOptimization ? 'Fixed' : 'Fix'}
+          </Button>
         </div>
       )}
       {element.kind === 'L' && (!coarse || element.note) && (

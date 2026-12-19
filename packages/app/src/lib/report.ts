@@ -86,6 +86,17 @@ export function circleTable(design: Design): ReportTable {
     ]);
   }
   for (const c of designCircles(design)) {
+    if ('line' in c) {
+      const { normal, offset } = c.line;
+      rows.push([
+        'Stability line',
+        c.label,
+        '',
+        '',
+        `Stable for ${fmtNum(normal.re, 5)} Re Γ + (${fmtNum(normal.im, 5)}) Im Γ < ${fmtNum(offset, 5)}`,
+      ]);
+      continue;
+    }
     const kind =
       c.kind === 'stability' ? 'Stability' : c.kind === 'gain' ? 'Gain circle' : 'Noise circle';
     rows.push([
@@ -93,7 +104,7 @@ export function circleTable(design: Design): ReportTable {
       c.label,
       fmtComplex(c.circle.center, 4),
       fmtNum(c.circle.radius, 4),
-      c.kind === 'stability' ? `stable ${c.stableInside ? 'inside' : 'outside'}` : '',
+      c.kind === 'stability' ? `stable ${c.circle.stableInside ? 'inside' : 'outside'}` : '',
     ]);
   }
   return {

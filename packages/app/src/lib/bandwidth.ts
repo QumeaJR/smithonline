@@ -3,6 +3,7 @@ import {
   measuredLoadInfo,
   usableBandwidth,
   vswrTowards,
+  viaInductanceOf,
   type Complex,
   type Ladder,
   type LoadModel,
@@ -33,14 +34,20 @@ export function ladderBandwidth(
     if (target) return vswrTowards(r.zin, target);
     return r.info[r.info.length - 1]?.vswr ?? Infinity;
   };
+  // Probe each explicit LC resonance, even if a narrow stop band would
+  // fit entirely between consecutive grid samples. Coupling and loading
+  // can move the true peak, so this remains a sampled estimate.
+  const checkpoints: number[] = [];
+  const resonance = (l: number, c: number): void => {
+    if (l > 0 && c > 0) checkpoints.push(1 / (2 * Math.PI * Math.sqrt(l * c)));
+  };
+  for (const el of ladder.elements) {
+    if (el.kind === 'RLC') resonance(el.l ?? 0, el.c ?? 0);
+    if (el.kind === 'L') resonance(el.value, el.parasitics?.cp ?? 0);
+    if (el.kind === 'C') resonance((el.parasitics?.esl ?? 0) + viaInductanceOf(el), el.value);
+  }
   const info = measuredLoadInfo(load);
-  if (!info) return usableBandwidth(vswrAt, ladder.frequency, limit);
+  if (!info) return usableBandwidth(vswrAt, ladder.frequency, limit, { checkpoints });
   const [lo, hi] = info.band;
-  // The design frequency outside the data: no band can be read from it.
-  if (!(ladder.frequency >= lo && ladder.frequency <= hi)) return null;
-  // A centre on the edge of the range: a hair inside it, so the search has room on that side.
-  return usableBandwidth(vswrAt, ladder.frequency, limit, {
-    min: Math.min(lo, ladder.frequency * (1 - 1e-12)),
-    max: Math.max(hi, ladder.frequency * (1 + 1e-12)),
-  });
+  return usableBandwidth(vswrAt, ladder.frequency, limit, { checkpoints, min: lo, max: hi });
 }

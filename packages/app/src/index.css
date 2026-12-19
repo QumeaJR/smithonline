@@ -1105,6 +1105,7 @@ tr.sel td {
 }
 
 /* Two-port device circles (colours in the token block at the top) */
+.device-circles .stability path,
 .device-circles .stability circle {
   stroke: var(--stab);
   stroke-width: 1.5px;
@@ -1504,6 +1505,33 @@ tr.sel td {
   padding: 4px 6px;
   color: var(--text-secondary);
   line-height: 1.4;
+}
+.optimizer-fixed summary {
+  cursor: pointer;
+  color: var(--text-primary);
+  font-weight: 600;
+  padding-block: 4px;
+}
+.optimizer-parts {
+  max-height: min(32vh, 280px);
+  overflow: auto;
+  margin-block: 2px 8px;
+}
+.optimizer-parts label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 4px;
+  min-height: var(--control-h);
+  cursor: pointer;
+}
+.optimizer-parts label:has(:checked) {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+}
+.optimizer-parts .mono {
+  margin-left: auto;
+  text-align: right;
 }
 .tool-panel .row.result {
   color: var(--text-primary);
@@ -5228,6 +5256,13 @@ select,
 .layout-phone .toast {
   top: calc(44px + env(safe-area-inset-top) + 4px + 32px + 8px);
   bottom: auto;
+}
+/* A full phone panel brings guided actions up to the top. Keep transient
+   messages in the strip below the bar, clear of Back, Next and Done. The
+   smallest space there is the 36 px live strip plus the 16 px grabber. */
+.layout-phone:has(.detent-full .sheet-lead) .toast {
+  top: calc(44px + env(safe-area-inset-top));
+  padding-block: 3px;
 }
 /* Over a full-screen dialog (the part library) it sits below the dialog's head row, so it never
    covers the title or Done; below the workflow's overlay head as well when that is up. */

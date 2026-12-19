@@ -172,6 +172,15 @@ describe('usable bandwidth over a measured load', () => {
     expect(measured.high).toBeLessThanOrEqual(1.5e9 + 1);
   });
 
+  it('stops exactly at the first and last measured rows, even at a sweep endpoint', () => {
+    const d = withLoads(rows(41));
+    const load = designLoadModel(d);
+    for (const frequency of [0.5e9, 1.5e9]) {
+      const bw = ladderBandwidth({ ...ladderOf(d), frequency }, 50, load);
+      expect(bw).toMatchObject({ low: 0.5e9, high: 1.5e9, lowOpen: true, highOpen: true });
+    }
+  });
+
   it('no band when the design frequency lies outside the data', () => {
     const d = withLoads(rows(41));
     expect(ladderBandwidth({ ...ladderOf(d), frequency: 3e9 }, 2, designLoadModel(d))).toBeNull();
