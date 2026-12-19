@@ -80,6 +80,7 @@ import { capturePointer, useCoarsePointer } from '../lib/pointer';
 import { pointerHints } from '../lib/tips';
 import { Badge } from './ui/Badge';
 import { Button, IconButton } from './ui/Button';
+import { TargetReference } from './TargetReference';
 import { Field } from './ui/Field';
 import {
   IconArrowDown,
@@ -547,7 +548,7 @@ export function Ladder({ result, realization, guide, onAutoMatch, showSpread }: 
           <span className="name">Target</span>
           <span className="mono muted">
             {fmtComplex(targetOf(design))} &#937;
-            {design.target === null ? ' (Z0)' : ''}
+            {design.target === null ? ' (Z0)' : ' (fixed)'}
           </span>
         </div>
         <div className="row fields">
@@ -569,16 +570,7 @@ export function Ladder({ result, realization, guide, onAutoMatch, showSpread }: 
             onCommit={(im) => setTarget(complex(targetOf(design).re, im))}
             ariaLabel="Target reactance"
           />
-          <Button
-            size="sm"
-            pressed={targetOf(design).re === design.z0 && targetOf(design).im === 0}
-            // An explicit target equal to Z0: the match goes to the centre, and the start
-            // guide's "Set the target" counts it as set.
-            onClick={() => setTarget(complex(design.z0, 0))}
-            title="Match to the reference impedance, the centre of the chart"
-          >
-            = Z0
-          </Button>
+          <TargetReference />
         </div>
       </div>
       {windingFor !== null && (

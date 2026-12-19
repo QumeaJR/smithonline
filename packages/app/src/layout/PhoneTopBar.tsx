@@ -13,7 +13,7 @@ import { Menu } from '../components/ui/Menu';
 import { Segmented } from '../components/ui/Segmented';
 import { Sheet } from '../components/ui/Sheet';
 import { TIPS } from '../lib/tips';
-import { useDesignStore } from '../store/useDesignStore';
+import { showingDemo, useDesignStore } from '../store/useDesignStore';
 import { useHelp } from '../store/useHelp';
 import { useFeedback } from '../lib/feedback';
 import { usePartLibrary } from '../store/usePartLibrary';
@@ -38,7 +38,7 @@ export function PhoneTopBar(props: HeaderProps) {
   const openProject = useOpenProject();
   // A mark on More while the design on show has work no project holds (docs/11 section 4).
   const { ready: projectsReady, standing } = useProjectStanding();
-  const hasNetwork = useDesignStore((s) => s.design.elements.length > 0);
+  const hasNetwork = useDesignStore((s) => s.design.elements.length > 0 && !showingDemo(s));
   const mark = projectsReady && (standing === 'failed' || (standing === 'unsaved' && hasNetwork));
   const { undo, redo } = useDesignStore.getState();
   const [open, setOpen] = useState<Open>(null);

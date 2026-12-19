@@ -29,7 +29,8 @@ import { PlotPanel } from './PlotPanel';
 import { validRange, type Range } from '../lib/plotZoom';
 import { ZoomChip } from './ZoomChip';
 import { useThemeToken } from './useThemeToken';
-import { IconClose } from '../components/ui/icons';
+import { SweepFields } from '../components/SweepFields';
+import { IconChevronDown, IconClose } from '../components/ui/icons';
 import { Button } from '../components/ui/Button';
 import { Segmented } from '../components/ui/Segmented';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -149,6 +150,14 @@ export function ResponseView({
   const themeToken = useThemeToken();
 
   const xs = response?.frequency ?? [];
+  const [editingRange, setEditingRange] = useState(false);
+  const low = xs[0];
+  const high = xs[xs.length - 1];
+  // A logarithmic sweep can place the last point a few ulps below the requested stop.
+  const outside = (f: number, lo: number, hi: number): boolean =>
+    f < lo * (1 - 1e-12) || f > hi * (1 + 1e-12);
+  const outsideSweep =
+    low !== undefined && high !== undefined && outside(designFrequency, low, high);
   const loadAloneOn = useDesignStore((s) => s.response.loadAlone ?? false);
   // The shared frequency zoom holds for the sweep it was made on (docs/10 section 4.2): a new
   // sweep range, Log f or measured load clears it.
@@ -212,8 +221,8 @@ export function ResponseView({
     return [
       {
         id: 'gain',
-        name: 'Gain and return loss',
-        title: 'Gain and return loss, dB',
+        name: 'Transmission and reflection',
+        title: 'Transmission and reflection, dB',
         series: [series(s21), series(s11)],
         left: DB_AXIS,
         quantities: { s21Db: 'y', s11Db: 'y' } as PanelQuantities,
@@ -367,7 +376,8 @@ export function ResponseView({
 
   /** Nearest sample index of a marker frequency, for the readout. */
   const indexOf = (f: number): number | null => {
-    if (xs.length === 0) return null;
+    // A marker from the previous range must never report the new endpoint as its value.
+    if (low === undefined || high === undefined || outside(f, low, high)) return null;
     let best = 0;
     for (let i = 1; i < xs.length; i++) {
       if (Math.abs((xs[i] as number) - f) < Math.abs((xs[best] as number) - f)) best = i;
@@ -400,6 +410,22 @@ export function ResponseView({
             },
           ]}
         />
+        {measured ? (
+          <span className="small muted">
+            Measured {fmtFrequency(low ?? design.sweep.start)} to{' '}
+            {fmtFrequency(high ?? design.sweep.stop)}
+          </span>
+        ) : (
+          <Button
+            size="sm"
+            aria-expanded={editingRange}
+            onClick={() => setEditingRange(!editingRange)}
+            title="Edit the sweep used by Response and the Smith chart"
+          >
+            Sweep {fmtFrequency(design.sweep.start)} to {fmtFrequency(design.sweep.stop)}{' '}
+            <IconChevronDown size={12} />
+          </Button>
+        )}
         {design.antennas?.bands?.map((b, i) => (
           <Button
             size="sm"
@@ -430,10 +456,39 @@ export function ResponseView({
           </Button>
         )}
       </div>
-      <p className="muted small response-hint">
-        {hints.responseMarker} ({markers.length} of {MAX_MARKERS}); the dotted line is the design
-        frequency. {hints.plotZoom}.
-      </p>
+      {editingRange && !measured && (
+        <div className="sweep-settings">
+          <SweepFields label="Response sweep" />
+        </div>
+      )}
+      {outsideSweep ? (
+        <div className="response-toolbar small" role="status">
+          <span className="warn-text">
+            Design frequency {fmtFrequency(designFrequency)} is outside the{' '}
+            {measured ? 'measured band' : 'sweep'}.
+          </span>
+          {!measured && (
+            <Button
+              size="sm"
+              onClick={applyHalfToDoubleSweep}
+              title={`Set the sweep to ${fmtFrequency(designFrequency / 2)} to ${fmtFrequency(designFrequency * 2)}`}
+            >
+              {HALF_TO_DOUBLE_LABEL}
+            </Button>
+          )}
+        </div>
+      ) : xZoom && outside(designFrequency, ...xZoom) ? (
+        <p className="muted small response-hint" role="status">
+          Reset zoom to see the design frequency at {fmtFrequency(designFrequency)}.
+        </p>
+      ) : (
+        response && (
+          <p className="muted small response-hint">
+            {hints.responseMarker} ({markers.length} of {MAX_MARKERS}). The dotted line marks{' '}
+            {fmtFrequency(designFrequency)}. {hints.plotZoom}.
+          </p>
+        )
+      )}
       {measured && loadInfo && (
         <p className="muted small measured-load-note">
           Over the measured load: the curves follow the load model ({loadModelText(loadInfo)})
@@ -460,7 +515,7 @@ export function ResponseView({
         <EmptyState
           className="response-empty"
           title="Set a sweep range"
-          line="The plots need a sweep range of two different positive frequencies; set it in the sweep panel under Numbers, or take an octave on each side of f."
+          line="Choose two different positive frequencies in Sweep above or take an octave on each side of f."
           action={{
             label: HALF_TO_DOUBLE_LABEL,
             onClick: applyHalfToDoubleSweep,
@@ -604,7 +659,15 @@ export function ResponseView({
           <tr>
             <td>f</td>
             {columns.map((c) => (
-              <td key={c.label}>{c.idx !== null ? fmtFrequency(xs[c.idx] as number) : NO_VALUE}</td>
+              <td key={c.label}>
+                {c.idx !== null ? (
+                  fmtFrequency(xs[c.idx] as number)
+                ) : c.marker !== undefined ? (
+                  <span className="muted">{fmtFrequency(markers[c.marker]!)} (outside sweep)</span>
+                ) : (
+                  NO_VALUE
+                )}
+              </td>
             ))}
           </tr>
           {QUANTITIES.map((q) => (

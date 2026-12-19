@@ -13,7 +13,6 @@ import {
   noValueAt,
 } from '../lib/format';
 import {
-  MAX_SWEEP_POINTS,
   designHasDatapointSweep,
   startIndex,
   sweepLoadsOf,
@@ -38,7 +37,7 @@ import { NumberList } from './NumberList';
 import { HelpLink } from './HelpLink';
 import { TwoPortPanel } from './TwoPortPanel';
 import { Button } from './ui/Button';
-import { Field } from './ui/Field';
+import { SweepFields } from './SweepFields';
 import { Segmented } from './ui/Segmented';
 import { Switch } from './ui/Switch';
 import { EmptyState } from './ui/EmptyState';
@@ -250,7 +249,7 @@ export function RightPanel({ result: ideal, sweep, realized }: RightPanelProps) 
             ? design.sweep.loads?.length
               ? `Apply the network to the ${loads.length} measured rows of ${design.sweep.loadsName ?? 'the imported file'}`
               : `Apply the network to the ${loads.length} points of the user datapoints`
-            : 'Sweep the input impedance'}
+            : 'Show sweep on Smith chart'}
         </Switch>
         {(antenna || importedInfo) && (
           <div className="fit-quality small" data-testid="load-model" data-tour="numbers.loadModel">
@@ -334,38 +333,7 @@ export function RightPanel({ result: ideal, sweep, realized }: RightPanelProps) 
             </Button>
           </p>
         )}
-        {!datapointSweep && (
-          <div className="row fields">
-            <Field
-              label="from"
-              value={design.sweep.start}
-              unit="Hz"
-              digits={5}
-              min={1}
-              onCommit={(start) => setSweep({ start })}
-              ariaLabel="Sweep start"
-            />
-            <Field
-              label="to"
-              value={design.sweep.stop}
-              unit="Hz"
-              digits={5}
-              min={1}
-              onCommit={(stop) => setSweep({ stop })}
-              ariaLabel="Sweep stop"
-            />
-            <Field
-              label="points"
-              value={design.sweep.points}
-              plain
-              min={2}
-              onCommit={(points) =>
-                setSweep({ points: Math.min(MAX_SWEEP_POINTS, Math.round(points)) })
-              }
-              ariaLabel="Sweep points"
-            />
-          </div>
-        )}
+        {!datapointSweep && <SweepFields />}
         {sweep && sweep.length > 0 && (
           <SweepTable sweep={sweep} over={datapointSweep ? 'rows' : 'sweep points'} />
         )}

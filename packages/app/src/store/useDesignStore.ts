@@ -125,6 +125,10 @@ export interface ResponseOptions {
   readonly enlarged?: string | null;
 }
 
+export function showingDemo(s: DesignState): boolean {
+  return s.design === s.startupExample && s.projectId === null;
+}
+
 interface DesignState {
   design: Design;
   past: Design[];
@@ -143,6 +147,8 @@ interface DesignState {
    * opened, loaded from an example or a share link: the start guide shows for it.
    */
   fresh: boolean;
+  /** The untouched startup example. Never infer this from a file name or serialize it. */
+  startupExample: Design | null;
   /** The load the design had when it was started or opened: the start guide's "Set the load" ticks once the load differs from it. */
   createdLoad: Complex;
   /** Short status line message, cleared by the next one. */
@@ -179,7 +185,11 @@ interface DesignState {
    */
   init: (
     design: Design,
-    options?: { readonly fresh?: boolean; readonly project?: string | null },
+    options?: {
+      readonly fresh?: boolean;
+      readonly project?: string | null;
+      readonly demo?: boolean;
+    },
   ) => void;
   /**
    * Replace the whole design (open, example, share link). Recorded in history; a label names
@@ -560,6 +570,7 @@ export const useDesignStore = create<DesignState>()((rawSet, get) => {
     response: { logX: false, loadAlone: false, markers: [] },
     loads: 0,
     fresh: true,
+    startupExample: null,
     createdLoad: emptyDesign().load,
     message: null,
     messageExtras: null,
@@ -585,6 +596,7 @@ export const useDesignStore = create<DesignState>()((rawSet, get) => {
         future: [],
         selected: design.elements.length,
         fresh,
+        startupExample: options?.demo ? design : null,
         createdLoad: complexOf(design.z0),
       });
     },
