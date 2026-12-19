@@ -15,7 +15,8 @@ import { AntennaImport } from '../src/components/AntennaImport';
 import { openImportText, useImported } from '../src/lib/importDialog';
 import { BandOptimizer } from '../src/components/BandOptimizer';
 import { antennaDemo, pcbLadder } from '../src/lib/antenna';
-import { emptyDesign } from '../src/lib/design';
+import { linkAntenna } from '../src/lib/antennaLink';
+import { emptyDesign, identify } from '../src/lib/design';
 import { startOptimizer } from '../src/lib/optimizer';
 import { effectiveElements } from '../src/lib/realize';
 import { designFileText, designFromJsonFile, decodeDesign, encodeDesign } from '../src/lib/share';
@@ -304,4 +305,66 @@ it('constructs the opposite L orientation, pi and tee from the radio side', () =
     );
     expect(pcbLadder(pcb, 2.4e9, 'LC', 'ideal')).toBe(pcb);
   }
+});
+
+it('previews a limiting stock case, builds nominal values and retains the limits in the project only', async () => {
+  const d = linkAntenna(
+    {
+      ...emptyDesign(),
+      elements: identify([{ kind: 'L', orientation: 'series', value: 10e-9 }]),
+    },
+    {
+      conditions: [readRawAntenna('matched.s1p', '# MHz S RI R 50\n900 0 0\n1100 0 0')],
+      bands: [
+        { start: 900e6, stop: 950e6 },
+        { start: 1050e6, stop: 1100e6 },
+      ],
+      goal: 'vswr',
+      sourceX: -20 * Math.PI,
+    },
+  );
+  state().init(d);
+  const overlay = vi.fn();
+  render(<BandOptimizer onOverlay={overlay} />);
+  fireEvent.click(button('Reoptimize'));
+  choose('Stock L in nH', '9.6 10');
+  fireEvent.click(screen.getByLabelText('Optimize for tolerances'));
+  fireEvent.click(button('Optimize match'));
+  expect(screen.getByText(/Enter a tolerance for at least one part/)).toBeTruthy();
+  const tolerance = 'Stock tolerance #1 Series L';
+  choose('Stock tolerance unit #1 Series L', '%');
+  choose(tolerance, '100');
+  fireEvent.click(button('Optimize match'));
+  expect(screen.getByText(/Check the tolerance for/)).toBeTruthy();
+  expect(startOptimizer).not.toHaveBeenCalled();
+  choose(tolerance, '20');
+  const before = state().design;
+  fireEvent.click(button('Optimize match'));
+  const report = await screen.findByLabelText('Tolerance comparison');
+  expect(report.textContent).toMatch(/Lower worst-case VSWR/);
+  expect(report.textContent).toContain('3 cases per network');
+  expect(report.textContent).toContain('7.68 nH');
+  expect(report.textContent).toContain('11.52 nH');
+  const nominal = overlay.mock.lastCall![0].traces;
+  choose('Tolerance preview', '0');
+  const lower = overlay.mock.lastCall![0].traces;
+  expect(lower).not.toEqual(nominal);
+  choose('Tolerance preview', '1');
+  expect(overlay.mock.lastCall![0].traces).not.toEqual(lower);
+  expect(state().design).toBe(before);
+  fireEvent.click(button('Build network'));
+  const built = state().design;
+  expect(built.elements[0]).toMatchObject({ value: 9.6e-9 });
+  const file = designFromJsonFile(designFileText(built));
+  if (!('value' in file)) throw Error(file.problem);
+  expect(file.value.antennaInventory?.spreads).toEqual([
+    { id: built.elements[0]!.id, kind: 'L', unit: '%', limit: 20 },
+  ]);
+  expect(decodeDesign(encodeDesign(built))?.antennaInventory).toBeUndefined();
+  fireEvent.click(button('Reoptimize'));
+  expect(screen.getByLabelText<HTMLInputElement>('Optimize for tolerances').checked).toBe(true);
+  expect(screen.getByLabelText<HTMLInputElement>(tolerance).value).toBe('20');
+  act(() => state().undo());
+  expect(state().design.elements).toEqual(before.elements);
+  expect(state().design.antennaInventory).toBeUndefined();
 });

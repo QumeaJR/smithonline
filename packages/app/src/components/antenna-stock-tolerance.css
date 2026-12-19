@@ -1,0 +1,61 @@
+.stock-limits,
+.stock-report {
+  margin-block: 8px;
+  background: var(--inset);
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.stock-limits > label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  margin-bottom: 5px;
+  cursor: pointer;
+}
+.stock-limits input[type='checkbox'] {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.stock-position {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 70px) auto;
+  gap: 5px;
+  align-items: center;
+  margin-block: 6px;
+}
+.stock-position select {
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  padding: 6px;
+}
+.stock-report table th:first-child,
+.stock-report table td:first-child {
+  width: 37%;
+}
+.stock-report table th,
+.stock-report table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.stock-report table b {
+  color: var(--accent);
+}
+.stock-report details {
+  margin: 7px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 3px 0;
+}
+@media (pointer: coarse) {
+  .stock-limits label,
+  .stock-report summary,
+  .stock-position select,
+  .stock-position input {
+    min-height: 36px;
+  }
+}

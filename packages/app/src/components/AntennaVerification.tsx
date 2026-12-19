@@ -274,6 +274,7 @@ function Bench({
       (!design.antennaInventory && design.elements.some((el) => el.kind === 'part'))
         ? 'library'
         : 'values',
+    ...(design.antennaInventory?.spreads ? { spreads: design.antennaInventory.spreads } : {}),
     filter: design.antennaInventory?.filter ?? '',
     inductors: design.antennaInventory?.inductors ?? EXAMPLE_L,
     capacitors: design.antennaInventory?.capacitors ?? EXAMPLE_C,

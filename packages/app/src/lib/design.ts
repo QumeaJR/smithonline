@@ -7,6 +7,7 @@ import {
   readXmlsc,
   sweepValues,
   type AntennaStudy,
+  type StockTolerance,
   type Complex,
   type Element,
   type ESeries,
@@ -191,11 +192,18 @@ export interface GainCircleSpec {
   readonly gainDb: number;
 }
 
+// Keep tolerances with their physical positions when a ladder is reordered.
+export interface SavedStockLimit extends Omit<StockTolerance, 'index'> {
+  readonly id: string;
+  readonly kind: 'L' | 'C';
+}
+
 /** Everything that describes one design; this is what undo, autosave and share links carry. */
 export interface Design {
   /** The lists used for a built antenna network, kept only in the project. */
   readonly antennaInventory?: {
     source: 'values' | 'library' | 'continuous';
+    spreads?: readonly SavedStockLimit[];
     inductors: string;
     capacitors: string;
     filter: string;

@@ -4,6 +4,7 @@ import {
   type PackageId,
   type Element,
   type OptimizeResult,
+  type StockBandLimit,
   sweepPoints,
   zToGamma,
   type AntennaPoint,
@@ -104,6 +105,18 @@ export function pcbLadder(
 export function antennaNetwork(d: Design) {
   const { table, board } = designBuild(d);
   return withBoard(effectiveElements(d), table, board, { frequency: d.frequency, z0: d.z0 });
+}
+
+/** A single board for all charts, even when the limiting case differs by band. */
+export function stockCase(elements: Design['elements'], limit: StockBandLimit) {
+  const parts = elements.slice();
+  for (const { index, value } of limit.values) {
+    const el = parts[index];
+    if (!el || (el.kind !== 'C' && el.kind !== 'L') || !(value > 0 && Number.isFinite(value)))
+      throw new Error('Invalid tolerance case.');
+    parts[index] = { ...el, value };
+  }
+  return parts;
 }
 
 export function applyStock(d: Design, raw: OptimizeResult) {

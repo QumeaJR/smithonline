@@ -45,6 +45,7 @@ import {
   type GainCircleSpec,
   type LossSettings,
   type RealizeSettings,
+  type SavedStockLimit,
   type TwoPort,
   type TwoPortSource,
 } from './design';
@@ -98,6 +99,29 @@ function cx(value: unknown): { re: number; im: number } | null {
   const v = value as { re?: unknown; im?: unknown } | null;
   if (!v || !Number.isFinite(v.re) || !Number.isFinite(v.im)) return null;
   return { re: v.re as number, im: v.im as number };
+}
+
+function stockLimitsOf(raw: unknown): SavedStockLimit[] | null {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) return null;
+  const result: SavedStockLimit[] = [];
+  const seen = new Set<string>();
+  for (const row of raw as SavedStockLimit[]) {
+    if (!row) return null;
+    const { id, kind, unit, limit } = row;
+    if (
+      typeof id !== 'string' ||
+      !id ||
+      seen.has(id) ||
+      (kind !== 'L' && kind !== 'C') ||
+      (unit !== '%' && unit !== (kind === 'L' ? 'nH' : 'pF')) ||
+      !(Number.isFinite(limit) && limit > 0 && (unit !== '%' || limit < 100))
+    )
+      return null;
+    seen.add(id);
+    result.push({ id, kind, unit, limit });
+  }
+  return result;
 }
 
 /** Preserve the whole study or refuse it. Dropping just one row or one
@@ -882,6 +906,8 @@ function designOf(
   if (raw.antennas !== undefined && !antennas) return null;
   const sweep = (raw.sweep ?? {}) as Record<string, unknown>;
   const saved = raw.antennaInventory as Record<string, unknown> | undefined;
+  const spreads = stockLimitsOf(saved?.spreads);
+  if (!spreads) return null;
   const restored: Design = {
     ...(antennas &&
     saved &&
@@ -892,6 +918,7 @@ function designOf(
       ? {
           antennaInventory: {
             source: saved.source,
+            ...(spreads.length ? { spreads } : {}),
             inductors: saved.inductors,
             capacitors: saved.capacitors,
             filter: saved.filter,

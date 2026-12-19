@@ -13,6 +13,7 @@ import { type Design, optimizationIndices } from '../lib/design';
 import { fmtComplex } from '../lib/format';
 import { linkAntenna } from '../lib/antennaLink';
 import { Button } from './ui/Button';
+import { useStockTolerances } from './useStockTolerances';
 import { OptimizerParts } from './OptimizerParts';
 
 type Layout = PcbTopology | 'existing';
@@ -237,6 +238,7 @@ export function StockSearch({
   const design = useDesignStore((s) => s.design);
   const indices = optimizationIndices(design.elements);
   const records = usePartLibrary((s) => s.parts);
+  const tolerance = useStockTolerances(design);
   const [source, setSource] = useState<'values' | 'library' | 'continuous'>(
     design.antennaInventory?.source ?? 'values',
   );
@@ -266,7 +268,14 @@ export function StockSearch({
   function search() {
     try {
       setError('');
-      const inventory = { source, filter, inductors, capacitors };
+      const limits = source === 'values' ? tolerance.read() : null;
+      const inventory = {
+        source,
+        filter,
+        inductors,
+        capacitors,
+        ...(limits ? { spreads: limits.saved } : {}),
+      };
       if (source === 'continuous') {
         onRun(inventory);
         return;
@@ -276,6 +285,7 @@ export function StockSearch({
         source === 'values'
           ? {
               kind: 'values',
+              ...(limits ? { tolerances: limits.rows } : {}),
               L: antennaValues(inductors, 1e-9),
               C: antennaValues(capacitors, 1e-12),
             }
@@ -333,10 +343,7 @@ export function StockSearch({
               />
             </label>
           </details>
-          <p>
-            Search every combination of the listed values. Verify tolerances and parasitics before
-            assembly.
-          </p>
+          {tolerance.controls}
         </>
       ) : source === 'library' ? (
         <>

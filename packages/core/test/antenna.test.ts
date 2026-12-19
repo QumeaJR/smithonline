@@ -26,6 +26,7 @@ import {
   type AntennaCondition,
   type AntennaStudy,
   type Element,
+  type StockTolerance,
 } from '../src/index';
 
 function flat(name: string, g: number, z0 = 50) {
@@ -381,6 +382,127 @@ describe('discrete antenna search', () => {
       expect(() => antennaValues('0.7 invalid', 1e-12)).toThrow();
     },
   );
+  it.each(['vswr', 'power'] as const)(
+    'changes the nominal winner for %s and identifies opposite limiting corners analytically',
+    (goal) => {
+      // 50 ohm load, 50 - j 20 pi ohm source. At 1 GHz a series 10 nH
+      // cancels the source. The residual is monotonic within either band.
+      const study = {
+        ...vswr(flat('matched', 0)),
+        goal,
+        sourceX: -20 * Math.PI,
+        bands: [
+          { start: 900e6, stop: 950e6 },
+          { start: 1050e6, stop: 1100e6 },
+        ],
+      };
+      const input = { ...ladder, elements: ladder.elements.slice(0, 1) };
+      const stock = { kind: 'values' as const, L: [9.6e-9, 10e-9], C: [] };
+      const score = (residual: number) => {
+        const x = 2 * Math.PI * residual;
+        const rho = x / Math.hypot(100, x);
+        return goal === 'power' ? rho ** 2 : rho;
+      };
+      const regular = searchAntennaStock(input, study, stock, [0]);
+      expect(regular.elements[0]).toMatchObject({ value: 10e-9 });
+      expect(regular.tolerance).toBeUndefined();
+      const result = searchAntennaStock(
+        input,
+        study,
+        {
+          ...stock,
+          tolerances: [{ index: 0, unit: '%', limit: 20 }],
+        },
+        [0],
+      );
+      expect(result.elements[0]).toMatchObject({ value: 9.6e-9 });
+      expect(result.evaluations).toBe(2);
+      const report = result.tolerance!;
+      expect(report.cases).toBe(3);
+      expect(report.nominalWinner.elements).toEqual(regular.elements);
+      expect(report.nominalWinner.cost).toBeCloseTo(score(1), 13);
+      expect(report.nominalWinner.worst).toBeCloseTo(score(3.2), 13);
+      expect(result.after).toBeCloseTo(score(1.36), 13);
+      expect(report.nominal).toBe(result.after);
+      expect(report.worst).toBeCloseTo(score(3.088), 13);
+      expect(report.bands.map((b) => b.frequency)).toEqual([900e6, 1100e6]);
+      expect(report.bands[0]!.cost).toBeCloseTo(score(3.088), 13);
+      expect(report.bands[1]!.cost).toBeCloseTo(score(2.672), 13);
+      expect(report.bands[0]!.values[0]!.value).toBeCloseTo(7.68e-9, 21);
+      expect(report.bands[1]!.values[0]!.value).toBeCloseTo(11.52e-9, 21);
+      expect(input.elements[0]).toMatchObject({ value: 3e-9 });
+    },
+  );
+  it('varies a held part without changing its BOM and checks all loads independently', () => {
+    const study = vswr(low, high, { ...flat('disabled', 0.99), enabled: false });
+    const cap = 2.1234567e-12;
+    const L = [3e-9, 4e-9];
+    const result = searchAntennaStock(
+      ladder,
+      study,
+      {
+        kind: 'values',
+        L,
+        C: [],
+        tolerances: [
+          { index: 0, unit: '%', limit: 5 },
+          { index: 1, unit: 'pF', limit: 0.1 },
+        ],
+      },
+      [0],
+    );
+    const report = result.tolerance!;
+    expect(report.cases).toBe(9);
+    expect(result.elements[1]).toBe(ladder.elements[1]);
+    // Independent series-L then shunt-C calculation in admittance.
+    const grid = antennaGrid(study, true);
+    const peaks = L.map((l) => {
+      let peak = 0;
+      for (const { frequency } of grid)
+        for (const r of [25, 100])
+          for (const a of [0.95, 1, 1.05])
+            for (const shift of [-0.1, 0, 0.1]) {
+              const w = 2 * Math.PI * frequency;
+              const x = w * l * a;
+              const g = r / (r * r + x * x),
+                b = w * (cap + shift * 1e-12) - x / (r * r + x * x);
+              peak = Math.max(peak, Math.hypot(0.02 - g, b) / Math.hypot(0.02 + g, b));
+            }
+      return peak;
+    });
+    expect(report.worst).toBeCloseTo(Math.min(...peaks), 12);
+    expect(report.bands[0]!.values).toHaveLength(2);
+    expect(report.bands[0]!.condition).not.toContain('disabled');
+  });
+  it('rejects invalid stock limits and counts tolerance cases against the budget', () => {
+    const stock = { kind: 'values' as const, L: [2e-9, 1e-9], C: [1e-12] };
+    const row = { index: 0, unit: 'nH' as const, limit: 1 };
+    const run = (tolerances: StockTolerance[]) =>
+      searchAntennaStock(ladder, vswr(low), { ...stock, tolerances }, [0]);
+    expect(() => run([row])).toThrow(/positive value/);
+    expect(() => run([{ ...row, unit: 'pF' }])).toThrow(/tolerances/);
+    expect(() => run([{ ...row, unit: '%', limit: 100 }])).toThrow(/tolerances/);
+    expect(() => run([{ ...row, limit: -1 }])).toThrow(/tolerances/);
+    expect(() => run([row, row])).toThrow(/tolerances/);
+    expect(run([{ ...row, limit: 0 }]).tolerance).toBeUndefined();
+    const values = Array.from({ length: 100 }, (_, i) => (i + 1) * 1e-9);
+    expect(() =>
+      searchAntennaStock(
+        ladder,
+        vswr(low),
+        {
+          kind: 'values',
+          L: values,
+          C: values,
+          tolerances: [
+            { index: 0, unit: '%', limit: 1 },
+            { index: 1, unit: '%', limit: 1 },
+          ],
+        },
+        [0, 1],
+      ),
+    ).toThrow(/10000 networks × 9 tolerance cases/);
+  });
   it('uses candidate S2P data by part number, never fitted-only approximations or out-of-range parts', () => {
     const parts = SYNTHETIC_PARTS.map(syntheticPart);
     const c = parts.find((p) => p.type === 'C')!;

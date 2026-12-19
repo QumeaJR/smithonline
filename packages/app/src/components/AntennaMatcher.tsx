@@ -4,6 +4,8 @@ import {
   antennaGrid,
   activeLoads,
   type AntennaStock,
+  type AntennaStockResult,
+  type StockToleranceReport,
   assessAntennas,
   readRawAntenna,
   type AntennaBand,
@@ -20,12 +22,14 @@ import { startOptimizer, type OptimizeJob } from '../lib/optimizer';
 import {
   EMPTY_STUDY,
   applyStock,
+  stockCase,
   antennaNetwork,
   antennaDemo,
   limitingPoint,
   metric,
 } from '../lib/antenna';
 
+import { StockToleranceResult } from './AntennaStockTolerance';
 import { NetworkSetup, StockSearch } from './AntennaSetup';
 
 import { Button } from './ui/Button';
@@ -104,6 +108,7 @@ export function AntennaMatcher({
   const check = useMemo(() => (linked ? assess(design, study) : null), [linked, design, study]);
   const summary = check?.result ? check : null;
   const [stockRun, setStockRun] = useState(false);
+  const [corner, previewCorner] = useState(-1);
   const [offer, setOffer] = useState<{
     design: Design;
     elements: Design['elements'];
@@ -111,6 +116,7 @@ export function AntennaMatcher({
     count: number;
     inventory: NonNullable<Design['antennaInventory']>;
     worse: boolean;
+    tolerance?: StockToleranceReport;
   } | null>(null);
   const indices = optimizationIndices(design.elements);
   const stockIndices = indices.filter((i) => ['L', 'C'].includes(design.elements[i]!.kind));
@@ -140,11 +146,14 @@ export function AntennaMatcher({
   const reports = useMemo(() => {
     if (!linked || design.realize.enabled) return [];
     try {
-      return compareBands(proposed ? { ...design, elements: proposed.elements } : design, study);
+      if (!proposed) return compareBands(design, study);
+      const limit = proposed.tolerance?.bands[corner];
+      const elements = limit ? stockCase(proposed.elements, limit) : proposed.elements;
+      return compareBands({ ...design, elements }, study);
     } catch {
       return [];
     }
-  }, [design, proposed, study, linked]);
+  }, [design, proposed, study, linked, corner]);
   useEffect(() => {
     if (!onOverlay || !reports.length) return;
     onOverlay({
@@ -260,6 +269,7 @@ export function AntennaMatcher({
     setNotice(null);
     setOffer(null);
     setStockRun(!!stock);
+    previewCorner(-1);
     const ladder = designLadder(design, antennaNetwork(design));
     setProgress({ done: 0, total: 0, best: summary.result.cost });
     let started: OptimizeJob | undefined;
@@ -275,7 +285,7 @@ export function AntennaMatcher({
         setProgress,
       );
       job.current = started;
-      const raw = await started.result;
+      const raw: AntennaStockResult = await started.result;
       if (job.current !== started) return;
       if (useDesignStore.getState().design !== design)
         throw new Error(
@@ -293,9 +303,30 @@ export function AntennaMatcher({
       if (stock) {
         if (Math.abs(verified.cost - raw.after) > 1e-9)
           throw new Error('Applied values do not reproduce the stock score.');
+        const tolerance = raw.tolerance;
+        if (stock.kind === 'values' && stock.tolerances?.length) {
+          if (
+            !tolerance ||
+            tolerance.bands.length !== bands.length ||
+            tolerance.cases !== 3 ** stock.tolerances.length ||
+            Math.abs(tolerance.nominal - verified.cost) > 1e-9 ||
+            Math.abs(tolerance.worst - Math.max(...tolerance.bands.map((b) => b.cost))) > 1e-9
+          )
+            throw new Error('Incomplete tolerance result. Run the search again.');
+          for (const row of tolerance.bands) {
+            const actual = antennaNetwork({ ...design, elements: stockCase(elements, row) });
+            const frames = summary.grid.filter(
+              ({ frequency: f }) => f >= row.band.start && f <= row.band.stop,
+            );
+            const verify = assessAntennas(actual, design.z0, study, frames);
+            if (!(Math.abs(verify.cost - row.cost) <= 1e-9))
+              throw new Error('The tolerance case could not be reproduced.');
+          }
+        }
         setOffer({
           design,
           elements,
+          ...(tolerance ? { tolerance } : {}),
           text,
           count: raw.evaluations,
           inventory,
@@ -529,12 +560,24 @@ export function AntennaMatcher({
                   <Bill elements={proposed.elements} />
                   <p>
                     {stockRun ? 'Best of ' + proposed.count + ' combinations' : 'Continuous search'}{' '}
-                    · Current to proposed {proposed.text}
+                    · {proposed.tolerance ? 'Nominal, current to proposed' : 'Current to proposed'}{' '}
+                    {proposed.text}
                   </p>
                   {proposed.worse && (
                     <p className="aw-warning" role="alert">
-                      These stock values perform worse than your current network.
+                      {proposed.tolerance
+                        ? 'At nominal values this pick performs worse than the current network.'
+                        : 'These stock values perform worse than your current network.'}
                     </p>
+                  )}
+                  {proposed.tolerance && (
+                    <StockToleranceResult
+                      report={proposed.tolerance}
+                      goal={goal}
+                      elements={proposed.elements}
+                      preview={corner}
+                      select={previewCorner}
+                    />
                   )}
                   <Scores reports={reports} goal={goal} />
                   <div className="aw-actions">
