@@ -319,6 +319,13 @@ describe('CSS of the status bar, the toast, the S-Plot entry row and popovers', 
     expect(rule('.message-actions')).toMatch(/flex: none/);
   });
 
+  it('keeps full-sheet workflow navigation clear of a phone notification', () => {
+    const toast = rule('.layout-phone:has(.detent-full .sheet-lead) .toast');
+    expect(toast).toContain('top: calc(44px + env(safe-area-inset-top))');
+    // The 44 px dismiss button, padding and borders fit in the 52 px strip.
+    expect(toast).toContain('padding-block: 3px');
+  });
+
   it('status bar buttons are --control-h-sm high, toast buttons 44 px', () => {
     expect(rule('.statusbar .message-actions .btn')).toMatch(/height: var\(--control-h-sm\)/);
     expect(rule('.toast .btn')).toMatch(/height: 44px/);
