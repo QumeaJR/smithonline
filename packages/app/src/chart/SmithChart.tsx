@@ -14,6 +14,8 @@ import {
   useState,
   type RefObject,
 } from 'react';
+import { probeLines, probeAt, type TraceHit } from './traceProbe';
+import { useHover } from '../lib/hover';
 import { stabilityPath, type ChartCircle } from '../lib/circles';
 import { datapointLabel, fmtComplex, fmtFrequency, fmtNum } from '../lib/format';
 import { capturePointer, useCoarsePointer } from '../lib/pointer';
@@ -63,6 +65,8 @@ export interface UserPoint {
 
 /** The measured load on the chart: the points as measured and the load model between them. */
 export interface MeasuredLoadTrace {
+  readonly frequencies?: readonly number[];
+  readonly curveFrequencies?: readonly number[];
   readonly points: readonly Complex[];
   readonly curve: readonly Complex[];
 }
@@ -96,6 +100,16 @@ export interface ChartProps {
    * curve, or the straight lines of linear interpolation) across the band. Null hides it.
    */
   readonly measuredLoad?: MeasuredLoadTrace | null;
+  readonly antennaTraces?:
+    | readonly {
+        name: string;
+        color: string;
+        inputs: readonly Complex[];
+        frequencies?: readonly number[];
+        worst: Complex;
+        measured?: boolean;
+      }[]
+    | null;
   /** The measured board against the design (phase D6). */
   readonly measuredBoard?: MeasuredBoardTrace | null;
   /** The network as built with its component packages, drawn dotted. */
@@ -110,7 +124,7 @@ export interface ChartProps {
   /** Colour of each element locus, in ladder order. */
   readonly arcColors: readonly string[];
   readonly onSelect: (index: number | null) => void;
-  readonly onHover: (gamma: Complex | null) => void;
+  readonly onHover: (gamma: Complex | null, trace?: TraceHit) => void;
   /**
    * A datapoint is being dragged to this reflection coefficient. `owner` is the chart's own
    * token for the store's transient run: the run ends when the chart goes away.
@@ -443,6 +457,26 @@ function drawable(g: Complex): boolean {
   return Number.isFinite(g.re) && Number.isFinite(g.im);
 }
 
+function ProbeCursor({ px }: { px: number }) {
+  const trace = useHover((s) => s.trace);
+  if (!trace) return null;
+  return (
+    <g
+      className="trace-cursor"
+      pointerEvents="none"
+      aria-hidden="true"
+      transform={'translate(' + trace.gamma.re + ' ' + -trace.gamma.im + ')'}
+    >
+      <circle
+        r={6 * px}
+        fill="var(--surface)"
+        stroke="var(--text-primary)"
+        strokeWidth={1.5 * px}
+      />
+      <circle r={3 * px} fill="var(--accent)" />
+    </g>
+  );
+}
 export function SmithChart({
   result,
   z0,
@@ -455,6 +489,7 @@ export function SmithChart({
   packaged = null,
   packagedSweep = null,
   measuredLoad = null,
+  antennaTraces,
   measuredBoard = null,
   target,
   vswrCircles,
@@ -540,6 +575,41 @@ export function SmithChart({
     ro?.observe(svg);
     return () => ro?.disconnect();
   }, [svgRef]);
+  const probe = useMemo(
+    () =>
+      probeLines({
+        result,
+        z0,
+        sweep,
+        sweepKind,
+        realized,
+        packaged,
+        antennaTraces: antennaTraces ?? null,
+        measuredLoad: measuredLoad ?? null,
+        measuredBoard: measuredBoard ?? null,
+        realizedSweep,
+        packagedSweep,
+      }),
+    [
+      result,
+      z0,
+      sweep,
+      sweepKind,
+      realized,
+      packaged,
+      antennaTraces,
+      measuredLoad,
+      measuredBoard,
+      realizedSweep,
+      packagedSweep,
+    ],
+  );
+  useLayoutEffect(
+    () => () => {
+      if (useHover.getState().trace) onHover(null);
+    },
+    [probe, onHover, view, onPlace, chartPx],
+  );
   const unitsPerPx = chartPx > 0 ? (2 * view.half) / chartPx : 0.004 * k;
 
   /** Where the chart square lies on the screen now. */
@@ -742,6 +812,7 @@ export function SmithChart({
       return;
     }
     if (pointers.current.size > 2) return;
+    if (useHover.getState().trace) onHover(null);
     const touch = e.pointerType !== 'mouse';
     const g = toChart(e.clientX, e.clientY);
     // An armed part or datapoint input: press to aim (the ghost follows), release to place.
@@ -836,7 +907,14 @@ export function SmithChart({
     const at = toChart(e.clientX, e.clientY);
     if (g.kind !== 'press' || g.id !== e.pointerId) {
       // A mouse moving over the chart: the readout follows it (and an armed part's ghost).
-      if (!tracked && g.kind === 'idle') onHover(inside(at) ? at : null);
+      if (!tracked && g.kind === 'idle') {
+        const hit =
+          at && !onPlace && e.pointerType !== 'touch'
+            ? probeAt(probe, at, hitRadius(viewRef.current, frameNow(), 8))
+            : null;
+        if (hit) onHover(hit.gamma, hit);
+        else onHover(inside(at) ? at : null);
+      }
       return;
     }
     const dx = e.clientX - g.x;
@@ -1286,6 +1364,32 @@ export function SmithChart({
         </text>
       )}
 
+      {antennaTraces && (
+        <g className="antenna-traces" pointerEvents="none" fill="none">
+          {antennaTraces.map((trace, i) => {
+            const g = zToGamma(trace.worst, z0);
+            return (
+              <g key={i} stroke={trace.color}>
+                <title>{trace.name}</title>
+                <path
+                  d={pathOf(trace.inputs, z0)}
+                  strokeDasharray={trace.measured ? '5 3' : undefined}
+                  vectorEffect="non-scaling-stroke"
+                  strokeWidth={2.4}
+                />
+                <circle
+                  cx={g.re}
+                  cy={-g.im}
+                  r={0.014 * k}
+                  fill="var(--surface)"
+                  strokeWidth={2.2}
+                  vectorEffect="non-scaling-stroke"
+                />
+              </g>
+            );
+          })}
+        </g>
+      )}
       {measuredLoad && (
         <g className="measured-load" fill="none" pointerEvents="none">
           <title>The measured load alone: the points as measured and the model between them</title>
@@ -1642,6 +1746,7 @@ export function SmithChart({
           />
         </g>
       )}
+      <ProbeCursor px={unitsPerPx} />
     </svg>
   );
 }

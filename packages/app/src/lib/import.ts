@@ -155,6 +155,8 @@ export interface ImportedTwoPort {
 }
 
 export interface ImportedRows {
+  /** Held by the import dialog only. The antenna flow reads the original Γ and reference. */
+  readonly onePortText?: string;
   readonly kind: 'rows';
   readonly fileName: string;
   readonly rows: readonly SweepLoad[];

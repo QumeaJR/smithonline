@@ -21,6 +21,7 @@ import type { View } from '../store/useDesignStore';
 import { useShell } from '../store/useShell';
 import { PanelSheet } from './PanelSheet';
 import { SideColumn } from './SideColumn';
+import { PaneDivider } from './PaneDivider';
 import { adopter, SlotHost } from './slots';
 
 export interface ShellProps {
@@ -306,6 +307,7 @@ export function Shell({
           hidden={splot}
         />
       )}
+      {!phone && !splot && <PaneDivider layout={layout} tool={toolId !== null} />}
       {phone ? null : status}
       {createPortal(network, hosts.network.el, 'network')}
       {createPortal(numbers, hosts.numbers.el, 'numbers')}

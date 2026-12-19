@@ -113,7 +113,8 @@ export function openSample(id: SampleId): void {
             selected: null,
           };
     });
-    const { note, twoPort } = openImportText(sample.fileName, sampleText(id));
+    // These teaching samples walk through the row import and broadband tools.
+    const { note, twoPort } = openImportText(sample.fileName, sampleText(id), 'lesson');
     store.setMessage(note);
     if (twoPort) noteDevice();
   } catch (err) {

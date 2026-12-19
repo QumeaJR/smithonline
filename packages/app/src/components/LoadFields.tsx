@@ -1,4 +1,8 @@
 import { useState } from 'react';
+import { unlinkAntenna } from '../lib/antennaLink';
+import { fmtFrequency } from '../lib/format';
+import { tourUi } from '../lib/tourUi';
+import { Button } from './ui/Button';
 import { LOAD_FORMS, loadFromFields, loadToFields, type LoadForm } from '../lib/loadForm';
 import { useDesignStore } from '../store/useDesignStore';
 import { Field } from './ui/Field';
@@ -13,8 +17,39 @@ import { Field } from './ui/Field';
 export function LoadFields() {
   const load = useDesignStore((s) => s.design.load);
   const z0 = useDesignStore((s) => s.design.z0);
+  const linked = useDesignStore((s) => (s.design.antennas?.bands?.length ? s.design : null));
   const [form, setForm] = useState<LoadForm>('z');
   const { setLoad, setMessage } = useDesignStore.getState();
+  if (linked) {
+    return (
+      <div className="measured-header small" onClick={(e) => e.stopPropagation()}>
+        <span className="measured-header-text" style={{ overflowWrap: 'anywhere' }}>
+          <b>Antenna</b> · {linked.sweep.loadsName} · {fmtFrequency(linked.frequency)}
+        </span>
+        <span className="measured-header-actions">
+          <Button size="sm" onClick={() => tourUi.openTool('optimize')}>
+            Antenna matching
+          </Button>
+          <Button
+            size="sm"
+            variant="quiet"
+            title="Keep this marker as a fixed load and remove the antenna study"
+            onClick={() =>
+              useDesignStore
+                .getState()
+                .step(
+                  'Removed the antenna study and kept the marker as a fixed load',
+                  unlinkAntenna,
+                  { undo: true },
+                )
+            }
+          >
+            Unlink S1P
+          </Button>
+        </span>
+      </div>
+    );
+  }
   const spec = LOAD_FORMS[form];
   const values = loadToFields(form, load, z0);
 

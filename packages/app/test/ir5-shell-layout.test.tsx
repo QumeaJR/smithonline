@@ -333,3 +333,23 @@ describe('tool column in the application', () => {
     expect(container.querySelector('[data-tool-panel="optimize"]')).toBeNull();
   });
 });
+
+it('resizes and resets the side panel and preserves chart space on narrow screens', () => {
+  setWidth(1440);
+  const { container } = render(shell());
+  const divider = screen.getByRole('separator', { name: 'Resize right panel' });
+  const getWidth = () =>
+    container.querySelector<HTMLElement>('.app')?.style.getPropertyValue('--side-width');
+  expect(getWidth()).toBe('360px');
+  fireEvent.keyDown(divider, { key: 'ArrowLeft' });
+  expect(getWidth()).toBe('372px');
+  act(() => setWidth(710));
+  expect(getWidth()).toBe('310px');
+  act(() => setWidth(1440));
+  expect(getWidth()).toBe('372px');
+  fireEvent.doubleClick(divider);
+  expect(getWidth()).toBe('360px');
+  act(() => setWidth(390));
+  expect(screen.queryByRole('separator', { name: 'Resize right panel' })).toBeNull();
+  expect(getWidth()).toBe('');
+});

@@ -234,7 +234,11 @@ export function useHeaderActions(
       design.realize.enabled && design.realize.series === 'library',
     );
     const left = shareMeasurementNote(design, url.length);
-    const tail = [warning, left]
+    const tail = [
+      warning,
+      left,
+      design.antennas ? 'Antenna conditions stay local. Save JSON to include them' : null,
+    ]
       .filter(Boolean)
       .map((w) => `. ${w as string}`)
       .join('');

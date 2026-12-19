@@ -338,3 +338,67 @@ describe('the phone', () => {
     expect(useShell.getState().pane).toBe('tool');
   });
 });
+
+it('keeps an S1P in one tool from band selection through circuit setup and Back', async () => {
+  const { openImportText, useImported } = await import('../src/lib/importDialog');
+  await renderApp();
+  const initial = D().design;
+  try {
+    act(() => {
+      openImportText(
+        'probe.s1p',
+        '# MHz S RI R 50\n2350 .55 .1\n2400 .3 .1\n2450 .1 0\n2500 .4 0\n2550 .5 .1',
+      );
+    });
+    const next = await screen.findByRole('button', { name: 'Next · Network' }, { timeout: 4000 });
+    const column = next.closest('.side-column');
+    expect(column).toBeTruthy();
+    expect(document.querySelector('dialog[open], [role="dialog"]')).toBeNull();
+    expect(D().design).toBe(initial);
+    expect(column!.querySelector('[aria-current=step]')?.textContent).toContain('Bands');
+    fireEvent.click(next);
+    const step = await screen.findByRole('button', { name: 'Next · Optimize' });
+    expect(step.closest('.side-column')).toBe(column);
+    expect(column!.querySelector('[aria-current=step]')?.textContent).toContain('Network');
+    fireEvent.click(within(column as HTMLElement).getByRole('button', { name: 'Back' }));
+    expect(column!.querySelector('[aria-current=step]')?.textContent).toContain('Bands');
+    expect(D().design.sweep.loadsName).toBe('probe.s1p');
+  } finally {
+    act(() => useImported.setState({ imported: null }));
+  }
+});
+
+it('shows progress instead of asking the user to locate a running search', async () => {
+  const { useJobs } = await import('../src/store/useJobs');
+  await renderApp();
+  act(() => T().startWorkflow('measured-antenna'));
+  act(() => useTourStore.setState({ step: 4, missing: true }));
+  try {
+    act(() =>
+      useJobs.setState({ jobs: { match: { done: 4, total: 17, label: 'Testing ladder 4' } } }),
+    );
+    const panel = document.querySelector('.tour-panel.workflow') as HTMLElement;
+    expect(panel.textContent).toContain('Testing ladder 4');
+    expect(panel.querySelector('.tour-missing')).toBeNull();
+    expect(
+      within(panel).getByRole<HTMLButtonElement>('button', { name: 'Running…' }).disabled,
+    ).toBe(true);
+  } finally {
+    act(() => useJobs.setState({ jobs: {} }));
+  }
+});
+
+it('keeps Done beside the next workflow when the phone sheet covers the narration', async () => {
+  await renderApp(390, 844);
+  act(() => T().startWorkflow('real-parts'));
+  const w = T().tour;
+  if (!isWorkflow(w)) throw new Error('no workflow');
+  act(() => {
+    useTourStore.setState({ step: workflowSteps(w).length - 1 });
+    useShell.getState().setDetent('peek');
+  });
+  const head = document.querySelector('.tour-peek') as HTMLElement;
+  expect(within(head).getByRole('button', { name: /Next: Measure/ })).toBeTruthy();
+  fireEvent.click(within(head).getByRole('button', { name: 'Done' }));
+  expect(T().completed.has('real-parts')).toBe(true);
+});

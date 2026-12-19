@@ -23,7 +23,8 @@ export function MeasuredLoadHeader() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [measured, design.sweep.loads, design.z0, fits],
   );
-  if (!measured || !info) return null;
+  // For a linked antenna the load card opens the antenna workflow instead.
+  if (!measured || !info || design.antennas?.bands?.length) return null;
   const name = design.sweep.loadsName ?? 'imported rows';
   const synthetic = /synthetic/i.test(name);
   const model =
