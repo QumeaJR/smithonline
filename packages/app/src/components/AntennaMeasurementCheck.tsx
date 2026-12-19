@@ -4,7 +4,10 @@ import type {
   AntennaCondition,
   MeasurementCheck,
   MeasurementCheckRequest,
+  SavedAntennaCheck,
 } from '@smithonline/core';
+import { useDesignStore } from '../store/useDesignStore';
+import { compatibleCheck } from '../lib/antennaChecks';
 import type { Design } from '../lib/design';
 import { antennaNetwork } from '../lib/antenna';
 import { resolveFitted } from '../lib/antennaBench';
@@ -18,21 +21,63 @@ interface Props {
   design: Design;
   build: AntennaCondition;
 }
+interface Draft {
+  shared: readonly number[];
+  field: string;
+  badInput?: boolean;
+}
+
 const none: readonly number[] = [];
 export function AntennaMeasurementCheck({
   design,
   build,
   close,
+  checks,
   name,
   select,
-}: Props & { close: () => void; name: string; select: (name: string) => void }) {
+}: Props & {
+  checks: readonly SavedAntennaCheck[] | undefined;
+  close: () => void;
+  name: string;
+  select: (name: string) => void;
+}) {
   const others = design.antennas!.conditions.filter((c) => c.enabled && c.name !== build.name);
   const references = others.filter((c) => !c.built || c.fitted);
-  const [links, setLinks] = useState(new Map<string, readonly number[]>());
+  const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const reference =
     references.find((c) => c.name === name) ??
     references.filter((c) => c.built).at(-1) ??
     references[0]!;
+  const saved = checks?.find((c) => c.build === build.name && c.reference === reference.name);
+  const draft = drafts.get(reference.name) ?? {
+    shared: saved?.sharedIndices ?? none,
+    field: saved?.limit === undefined ? '' : String(saved.limit),
+  };
+  function change(next: Draft) {
+    setDrafts((prev) => new Map(prev).set(reference.name, next));
+  }
+  function commit(check?: SavedAntennaCheck) {
+    const store = useDesignStore.getState();
+    const study = store.design.antennas;
+    if (!study || study.conditions !== design.antennas?.conditions || study.checks !== checks)
+      return;
+    const next = (checks ?? []).filter((c) => c !== saved);
+    if (check) next.splice(saved && checks ? checks.indexOf(saved) : next.length, 0, check);
+    store.step(
+      check
+        ? saved
+          ? 'Updated measurement check'
+          : 'Saved measurement check'
+        : 'Removed saved check',
+      (d) => ({ ...d, antennas: { ...study, checks: next } }),
+      { undo: true },
+    );
+    setDrafts((prev) => {
+      const copy = new Map(prev);
+      copy.delete(reference.name);
+      return copy;
+    });
+  }
   return (
     <section className="bench-swap bench-check">
       <div className="antenna-line">
@@ -73,16 +118,10 @@ export function AntennaMeasurementCheck({
         design={design}
         build={build}
         reference={reference}
-        shared={links.get(reference.name) ?? none}
-        onLink={(index, linked) =>
-          setLinks((prev) => {
-            const old = prev.get(reference.name) ?? none;
-            return new Map(prev).set(
-              reference.name,
-              linked ? [...old, index] : old.filter((i) => i !== index),
-            );
-          })
-        }
+        saved={saved}
+        draft={draft}
+        change={change}
+        commit={commit}
       />
     </section>
   );
@@ -92,14 +131,41 @@ function Comparison({
   design,
   build,
   reference,
-  shared,
-  onLink,
+  saved,
+  draft,
+  change,
+  commit,
 }: Props & {
   reference: AntennaCondition;
-  shared: readonly number[];
-  onLink: (index: number, linked: boolean) => void;
+  saved: SavedAntennaCheck | undefined;
+  draft: Draft;
+  change: (draft: Draft) => void;
+  commit: (check?: SavedAntennaCheck) => void;
 }) {
-  const [field, edit] = useState('');
+  const { shared, field, badInput } = draft;
+  const limit = field.trim() ? Number(field) : undefined;
+  const valid = !badInput && (limit === undefined || (limit >= 0 && limit <= 2));
+  const dirty =
+    !saved ||
+    saved.limit !== limit ||
+    !valid ||
+    saved.sharedIndices.length !== shared.length ||
+    shared.some((i) => !saved.sharedIndices.includes(i));
+  const candidate = {
+    build: build.name,
+    reference: reference.name,
+    sharedIndices: shared,
+    ...(limit === undefined ? {} : { limit }),
+  };
+  const compatible = compatibleCheck(candidate, design.antennas!.conditions);
+  function onLink(index: number, linked: boolean) {
+    change({ ...draft, shared: linked ? [...shared, index] : shared.filter((i) => i !== index) });
+  }
+  const remove = saved && (
+    <Button size="sm" variant="destructive" onClick={() => commit()}>
+      Remove saved check
+    </Button>
+  );
   const selected = design.antennas!.bands!;
   const prepared = useMemo(() => {
     try {
@@ -121,9 +187,12 @@ function Comparison({
   }, [design, build, reference, selected, shared]);
   if (!prepared.request)
     return (
-      <p role="alert" className="aw-warning">
-        {prepared.error}
-      </p>
+      <>
+        <p role="alert" className="aw-warning">
+          {prepared.error}
+        </p>
+        {remove}
+      </>
     );
   return (
     <>
@@ -137,7 +206,34 @@ function Comparison({
         <MeasuredChange build={build} reference={reference} bands={prepared.bands} />
       )}
       <FittedChange request={prepared.request} onLink={onLink} />
-      <ModelCheck key={shared.join(',')} request={prepared.request} field={field} edit={edit} />
+      <ModelCheck
+        key={shared.join(',')}
+        request={prepared.request}
+        field={field}
+        edit={(field, badInput) => change({ ...draft, field, badInput })}
+      />
+      <div className="bench-check-actions">
+        {dirty ? (
+          <Button size="sm" disabled={!valid || !compatible} onClick={() => commit(candidate)}>
+            {saved ? 'Update check' : 'Save check'}
+          </Button>
+        ) : (
+          <b role="status">Check saved</b>
+        )}
+        {remove}
+      </div>
+      {!compatible ? (
+        <small className="aw-warning">
+          Only matching recorded part models can be linked in a saved check.
+        </small>
+      ) : (
+        <small>
+          {dirty
+            ? 'Keep the links and limit for this pair of scans.'
+            : 'Reopening uses the current bands and recorded parts.'}{' '}
+          Use File → Save to export the project.
+        </small>
+      )}
     </>
   );
 }
@@ -149,7 +245,7 @@ function ModelCheck({
 }: {
   request: MeasurementCheckRequest;
   field: string;
-  edit: (value: string) => void;
+  edit: (value: string, badInput: boolean) => void;
 }) {
   const [reply, setReply] = useState<CheckReply | null>(null);
   useEffect(() => {
@@ -214,7 +310,7 @@ function CheckReadout({
   edit,
 }: {
   field: string;
-  edit: (value: string) => void;
+  edit: (value: string, badInput: boolean) => void;
   result: MeasurementCheck;
   bands: readonly AntennaBand[];
   z0: number;
@@ -280,7 +376,7 @@ function CheckReadout({
           step="any"
           placeholder="Optional"
           value={field}
-          onChange={(e) => edit(e.target.value)}
+          onChange={(e) => edit(e.target.value, e.target.validity.badInput)}
         />
       </label>
       {limit === null ? (

@@ -4,6 +4,7 @@ import { partKey, SYNTHETIC_PARTS, syntheticPart } from '@smithonline/core';
 import {
   checkAntennaMeasurements,
   type MeasurementCheckRequest,
+  type SavedAntennaCheck,
   complex,
   suggestAntennaSwaps,
   zToGamma,
@@ -12,6 +13,7 @@ import {
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BandOptimizer } from '../src/components/BandOptimizer';
+import { withBands, addTraces } from '../src/lib/antennaWorkflow';
 import { linkAntenna } from '../src/lib/antennaLink';
 import { emptyDesign, identify } from '../src/lib/design';
 import { designFileText, designFromJsonFile, decodeDesign, encodeDesign } from '../src/lib/share';
@@ -350,8 +352,7 @@ it('compares actual sweeps before confirmation, independent of any fitted values
   expect(state().design.antennas!.conditions).toEqual(conditions);
 });
 
-it('links explicitly, keeps the limit on recompute and separates choices by measurement', async () => {
-  measurementWorker();
+function pairedDesign() {
   const d = design();
   const study = d.antennas!;
   const conditions = study.conditions.map((c) =>
@@ -363,7 +364,12 @@ it('links explicitly, keeps the limit on recompute and separates choices by meas
         }
       : c,
   );
-  state().init(linkAntenna(d, { ...study, conditions }));
+  return linkAntenna(d, { ...study, conditions });
+}
+
+it('links explicitly, keeps the limit on recompute and separates choices by measurement', async () => {
+  measurementWorker();
+  state().init(pairedDesign());
   render(<BandOptimizer />);
   confirm();
   fireEvent.click(checkButton());
@@ -410,4 +416,154 @@ it('explains conflicting part tolerances instead of allowing a silent override',
   await screen.findByText(/9 cases/);
   expect(screen.getByText(/Fitted tolerances differ/)).toBeTruthy();
   expect(screen.queryByLabelText('Same part #1 Series L')).toBeNull();
+});
+
+const pair = { reference: 'first.s1p', build: 'second.s1p', sharedIndices: [0], limit: 0 };
+const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
+const limitInput = () => screen.getByLabelText<HTMLInputElement>('Allowed peak |ΔΓ|');
+const samePart = () => screen.getByLabelText<HTMLInputElement>('Same part #1 Series L');
+
+it('saves a directional check, restores zero from JSON and supports updates, removal and undo', async () => {
+  measurementWorker();
+  state().init(pairedDesign());
+  render(<BandOptimizer />);
+  confirm();
+  fireEvent.click(checkButton());
+  await screen.findByText(/9 cases/);
+  fireEvent.click(samePart());
+  await screen.findByText(/3 cases/);
+  fireEvent.change(limitInput(), { target: { value: '-0.1' } });
+  expect(button('Save check').disabled).toBe(true);
+  fireEvent.change(limitInput(), { target: { value: '0' } });
+  fireEvent.click(button('Save check'));
+  expect(screen.getByText('Check saved')).toBeTruthy();
+  expect(samePart().checked).toBe(true);
+  const saved = state().design;
+  expect(saved.antennas?.checks).toEqual([pair]);
+  expect(decodeDesign(encodeDesign(saved))?.antennas).toBeUndefined();
+  const parsed = designFromJsonFile(designFileText(saved));
+  if (!('value' in parsed)) throw Error(parsed.problem);
+  expect(parsed.value.antennas?.checks).toEqual([pair]);
+  cleanup();
+  state().init(parsed.value);
+  render(<BandOptimizer />);
+  expect(screen.queryByLabelText('Inspect S11 error')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Measured build'), { target: { value: 'first.s1p' } });
+  fireEvent.click(button('Open saved check'));
+  await screen.findByText(/3 cases/);
+  expect(samePart().checked).toBe(true);
+  expect(limitInput().value).toBe('0');
+  expect(screen.getByLabelText<HTMLSelectElement>('Measured build').value).toBe(pair.build);
+  expect(screen.getByLabelText<HTMLSelectElement>('Reference measurement').value).toBe(
+    pair.reference,
+  );
+  fireEvent.change(limitInput(), { target: { value: '0.02' } });
+  fireEvent.click(button('Update check'));
+  expect(state().design.antennas?.checks).toEqual([{ ...pair, limit: 0.02 }]);
+  act(() => state().undo());
+  expect(limitInput().value).toBe('0');
+  fireEvent.click(button('Remove saved check'));
+  await screen.findByText(/9 cases/);
+  expect(samePart().checked).toBe(false);
+  expect(limitInput().value).toBe('');
+  expect(screen.queryByText('Open saved check')).toBeNull();
+  act(() => state().undo());
+  await screen.findByText(/3 cases/);
+  expect(samePart().checked).toBe(true);
+});
+
+it('keeps independent settings by direction and drops links made invalid by fitted edits', async () => {
+  measurementWorker();
+  const d = pairedDesign();
+  const reverse = { reference: pair.build, build: pair.reference, sharedIndices: [] };
+  state().init({ ...d, antennas: { ...d.antennas!, checks: [pair, reverse] } });
+  render(<BandOptimizer />);
+  const open = screen.getByLabelText('Open saved check');
+  fireEvent.change(open, { target: { value: '1' } });
+  await screen.findByText(/9 cases/);
+  expect(samePart().checked).toBe(false);
+  expect(limitInput().value).toBe('');
+  fireEvent.change(open, { target: { value: '0' } });
+  await screen.findByText(/3 cases/);
+  expect(samePart().checked).toBe(true);
+  fireEvent.change(fitted(), { target: { value: '6' } });
+  confirm();
+  fireEvent.click(checkButton());
+  await screen.findByText(/9 cases/);
+  expect(screen.queryByLabelText('Same part #1 Series L')).toBeNull();
+  expect(state().design.antennas?.checks).toEqual([reverse]);
+});
+
+it('retains checks across band edits and disabling but never reuses a deleted filename', () => {
+  const d = pairedDesign();
+  const study = d.antennas!;
+  const conditions = study.conditions.map((c) =>
+    c.name === pair.reference ? { ...c, enabled: false } : c,
+  );
+  const bands = [{ start: 960e6, stop: 1030e6 }];
+  const disabled = withBands({ ...study, conditions, checks: [pair] }, bands);
+  expect(disabled.checks).toEqual([pair]);
+  state().init(linkAntenna(d, disabled));
+  render(<BandOptimizer />);
+  expect(button('Open saved check').disabled).toBe(true);
+  const removed = withBands(
+    { ...disabled, conditions: conditions.filter((c) => c.enabled) },
+    bands,
+  );
+  expect(addTraces(removed, [study.conditions[1]!], true).checks).toBeUndefined();
+});
+
+it('refuses malformed, ambiguous or impossible saved checks and never reads a stored verdict', () => {
+  const d = pairedDesign();
+  const parse = (checks: unknown) =>
+    designFromJsonFile(
+      designFileText({ ...d, antennas: { ...d.antennas!, checks: checks as SavedAntennaCheck[] } }),
+    );
+  for (const bad of [
+    null,
+    {},
+    [null],
+    [pair, pair],
+    [{ ...pair, build: pair.reference }],
+    [{ ...pair, reference: 'missing' }],
+    [{ ...pair, build: 'bare.s1p' }],
+    [{ ...pair, reference: 'bare.s1p' }],
+    [{ ...pair, limit: 2.1 }],
+    [{ ...pair, limit: null }],
+    [{ ...pair, limit: '0' }],
+    [{ ...pair, sharedIndices: ['0'] }],
+    [{ ...pair, sharedIndices: [0, 0] }],
+    [{ ...pair, sharedIndices: [1] }],
+    [{ ...pair, sharedIndices: null }],
+  ])
+    expect('value' in parse(bad)).toBe(false);
+  const parsed = parse([{ ...pair, passed: true }]);
+  if (!('value' in parsed)) throw Error(parsed.problem);
+  expect(parsed.value.antennas?.checks).toEqual([pair]);
+});
+
+it('keeps the swap suggestion available when saving a bare-reference comparison', async () => {
+  useBenchWorker();
+  state().init(design());
+  render(<BandOptimizer />);
+  fireEvent.change(fitted(), { target: { value: '4' } });
+  confirm();
+  fireEvent.click(suggest());
+  await screen.findByText('Next bench test');
+  measurementWorker();
+  fireEvent.click(checkButton());
+  fireEvent.change(screen.getByLabelText('Reference measurement'), {
+    target: { value: 'bare.s1p' },
+  });
+  await screen.findByLabelText('Inspect S11 error');
+  fireEvent.click(button('Save check'));
+  expect(state().design.antennas?.checks).toEqual([
+    { reference: 'bare.s1p', build: pair.build, sharedIndices: [] },
+  ]);
+  expect(screen.getByText('Check saved')).toBeTruthy();
+  fireEvent.click(button('Close check'));
+  expect(screen.getByText('4 nH → 2 nH')).toBeTruthy();
+  fireEvent.click(button('Copy values to schematic'));
+  expect(state().design.elements).toMatchObject([{ value: 2e-9 }]);
+  expect(screen.queryByText('Next bench test')).toBeNull();
 });

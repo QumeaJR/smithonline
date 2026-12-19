@@ -48,6 +48,7 @@ import {
   type TwoPort,
   type TwoPortSource,
 } from './design';
+import { checksOf } from './antennaChecks';
 import { limitsOf, stressPatch, tolerancePatch } from './build';
 import {
   PACKAGE_NUMBERS,
@@ -117,6 +118,7 @@ function antennaStudyOf(value: unknown): AntennaStudy | null {
       !raw ||
       typeof raw.name !== 'string' ||
       !raw.name.trim() ||
+      conditions.some((c) => c.name === raw.name) ||
       raw.name.length > 255 ||
       typeof raw.enabled !== 'boolean' ||
       (raw.raw !== undefined && typeof raw.raw !== 'boolean') ||
@@ -163,7 +165,10 @@ function antennaStudyOf(value: unknown): AntennaStudy | null {
     }
   }
   if (sourceX !== undefined && !Number.isFinite(sourceX)) return null;
+  const checks = checksOf(study.checks, conditions);
+  if (!checks) return null;
   const studyData = {
+    ...(checks.length ? { checks } : {}),
     goal,
     conditions,
     ...(selected.length ? { bands: selected } : {}),

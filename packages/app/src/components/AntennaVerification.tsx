@@ -6,6 +6,8 @@ import {
   type AntennaCondition,
   type BenchRequest,
 } from '@smithonline/core';
+import { shallow } from 'zustand/shallow';
+import { compatibleCheck } from '../lib/antennaChecks';
 import { useLayout } from '../lib/layout';
 import { useShell } from '../store/useShell';
 import { useDesignStore } from '../store/useDesignStore';
@@ -42,12 +44,40 @@ interface Props {
   reports: readonly BandReport[];
   actions: ReactNode;
 }
+interface OpenCheck {
+  design: Design;
+  reference: string;
+  sequence: number;
+}
+
+// Only check settings may change without invalidating a running job or its result.
+function sameBench(before: Design | null, next: Design) {
+  return (
+    before === next ||
+    (!!before &&
+      shallow({ ...before, antennas: undefined }, { ...next, antennas: undefined }) &&
+      shallow({ ...before.antennas, checks: undefined }, { ...next.antennas, checks: undefined }))
+  );
+}
+
 export function AntennaVerification(props: Props) {
   const { design, reports, actions } = props;
   const study = design.antennas!;
   const builds = study.conditions.filter((c) => c.enabled && c.built);
   const last = builds.at(-1);
-  const [selection, select] = useState<{ name: string; latest: string } | null>(null);
+  const phone = useLayout() === 'phone';
+  const [selection, select] = useState<{
+    name: string;
+    latest: AntennaCondition['points'];
+    open?: OpenCheck;
+  } | null>(null);
+  const checks = study.checks ?? [];
+  const hasChecks = checks.length > 0;
+  useEffect(() => {
+    if (phone && hasChecks) useShell.getState().setDetent('full');
+  }, [phone, hasChecks]);
+  const enabled = new Set(study.conditions.filter((c) => c.enabled).map((c) => c.name));
+  const available = checks.map((c) => enabled.has(c.build) && enabled.has(c.reference));
   if (!last)
     return (
       <>
@@ -66,9 +96,53 @@ export function AntennaVerification(props: Props) {
       </>
     );
   const build =
-    (selection?.latest === last.name && builds.find((c) => c.name === selection.name)) || last;
+    (selection?.latest === last.points && builds.find((c) => c.name === selection.name)) || last;
+  const open =
+    selection?.latest === last.points && selection.name === build.name ? selection.open : undefined;
+  function reopen(index: number) {
+    const check = checks[index];
+    if (!check || !last || !available[index]) return;
+    if (phone) useShell.getState().setDetent('full');
+    select({
+      latest: last.points,
+      name: check.build,
+      open: { design, reference: check.reference, sequence: (open?.sequence ?? 0) + 1 },
+    });
+  }
   return (
     <>
+      {hasChecks && (
+        <div className="bench-saved">
+          {checks.length === 1 ? (
+            <>
+              <Button size="sm" disabled={!available[0]} onClick={() => reopen(0)}>
+                Open saved check
+              </Button>
+              <small>
+                {checks[0]!.reference} → {checks[0]!.build}
+              </small>
+            </>
+          ) : (
+            <label className="aw-choice">
+              <select
+                aria-label="Open saved check"
+                value=""
+                onChange={(e) => reopen(Number(e.target.value))}
+              >
+                <option value="" disabled>
+                  Open saved check ({checks.length})
+                </option>
+                {checks.map((c, i) => (
+                  <option key={i} disabled={!available[i]} value={i}>
+                    {c.reference} → {c.build}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {available.includes(false) && <small>Enable both scans to reopen a check.</small>}
+        </div>
+      )}
       <div className="antenna-line bench-heading">
         <h3>Measured build</h3>
         <span>{builds.length} loaded</span>
@@ -77,7 +151,7 @@ export function AntennaVerification(props: Props) {
         <select
           aria-label="Measured build"
           value={build.name}
-          onChange={(e) => select({ latest: last.name, name: e.target.value })}
+          onChange={(e) => select({ latest: last.points, name: e.target.value })}
         >
           {builds.map((c) => (
             <option key={c.name} value={c.name}>
@@ -86,7 +160,12 @@ export function AntennaVerification(props: Props) {
           ))}
         </select>
       </label>
-      <Bench key={build.name} {...props} build={build} />
+      <Bench
+        key={JSON.stringify([build.name, open?.sequence])}
+        {...props}
+        build={build}
+        open={open}
+      />
     </>
   );
 }
@@ -98,7 +177,7 @@ interface Job {
 function useSwapJob(design: Design) {
   const [job, submit] = useState<Job | null>(null);
   const [response, setResponse] = useState<{ job: Job; reply: BenchReply } | null>(null);
-  const current = job?.design === design ? job : null;
+  const current = job && sameBench(job.design, design) ? job : null;
   useEffect(() => {
     if (!current) return;
     let live = true;
@@ -127,7 +206,13 @@ function useSwapJob(design: Design) {
   return { submit, current, reply, pending: !!current && !reply };
 }
 
-function Bench({ design, reports, actions, build }: Props & { build: AntennaCondition }) {
+function Bench({
+  design,
+  reports,
+  actions,
+  build,
+  open,
+}: Props & { build: AntennaCondition; open: OpenCheck | undefined }) {
   const study = design.antennas!;
   const phone = useLayout() === 'phone';
   const bands = study.bands!;
@@ -153,9 +238,9 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
     inductors: design.antennaInventory?.inductors ?? EXAMPLE_L,
     capacitors: design.antennaInventory?.capacitors ?? EXAMPLE_C,
   }));
-  const [comparison, compare] = useState<Design | null>(null);
-  const checking = comparison === design;
-  const [against, setAgainst] = useState('');
+  const [comparison, compare] = useState<Design | null>(open?.design ?? null);
+  const checking = sameBench(comparison, design);
+  const [against, setAgainst] = useState(open?.reference ?? '');
   const otherBuilds = study.conditions.filter((c) => c.enabled && c.built && c.name !== build.name);
   const previous = otherBuilds.find((c) => c.name === against) ?? otherBuilds.at(-1);
   const [confirmed, confirm] = useState(false);
@@ -224,12 +309,16 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
         ? null
         : benchRequest(design, recorded, parts, fixed, inventory, library);
       const conditions = study.conditions.map((c) => (c === build ? recorded : c));
+      const checks = study.checks?.filter((c) => compatibleCheck(c, conditions));
+      const removed = checks?.length !== study.checks?.length;
       useDesignStore.getState().step(
-        'Recorded fitted parts for this build',
+        removed
+          ? 'Recorded fitted parts and removed incompatible saved checks'
+          : 'Recorded fitted parts for this build',
         (d) => ({
           ...d,
           ...(checkOnly ? {} : { antennaInventory: inventory }),
-          antennas: { ...study, conditions },
+          antennas: { ...study, conditions, ...(checks ? { checks } : {}) },
         }),
         { undo: true },
       );
@@ -364,7 +453,8 @@ function Bench({ design, reports, actions, build }: Props & { build: AntennaCond
           <AntennaMeasurementCheck
             name={against || previous?.name || ''}
             select={setAgainst}
-            design={design}
+            design={comparison!}
+            checks={study.checks}
             build={build}
             close={() => compare(null)}
           />

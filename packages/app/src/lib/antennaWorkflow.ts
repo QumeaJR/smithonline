@@ -13,6 +13,7 @@ import {
   type AntennaGoal,
   MAX_ANTENNAS,
 } from '@smithonline/core';
+import { compatibleCheck } from './antennaChecks';
 import { ANTENNA_COLORS, antennaNetwork, limitingPoint } from './antenna';
 import type { Design } from './design';
 import { fmtFrequency } from './format';
@@ -38,7 +39,9 @@ export function firstBands(c: AntennaCondition): readonly AntennaBand[] {
 /** Validation is local to the selected intervals. The displayed sweep keeps the full file. */
 export function withBands(study: AntennaStudy, bands: readonly AntennaBand[]): AntennaStudy {
   if (!bands.length) throw new Error('Select at least one operating band.');
+  const checks = study.checks?.filter((c) => compatibleCheck(c, study.conditions));
   const next: AntennaStudy = {
+    ...(checks?.length ? { checks } : {}),
     conditions: study.conditions,
     goal: study.goal,
     sourceX: study.sourceX ?? 0,

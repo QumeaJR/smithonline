@@ -42,7 +42,16 @@ export interface AntennaBand {
 
 export type AntennaGoal = 'vswr' | 'power';
 
+/** A directional comparison of two named scans. Scores are always recomputed. */
+export interface SavedAntennaCheck {
+  readonly reference: string;
+  readonly build: string;
+  readonly sharedIndices: readonly number[];
+  readonly limit?: number;
+}
+
 export interface AntennaStudy {
+  readonly checks?: readonly SavedAntennaCheck[];
   readonly conditions: readonly AntennaCondition[];
   /** Legacy single-band selection. Explicit bands take precedence. */
   readonly band?: AntennaBand;

@@ -130,7 +130,7 @@ export function FittedChange({
       {options.some((o) => !o.conflict) && (
         <small>
           Select only parts left soldered in place. Both scans use the indicated tolerance for each
-          linked part. Closing the check clears these links.
+          linked part.
         </small>
       )}
     </>
