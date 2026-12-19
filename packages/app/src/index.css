@@ -5257,6 +5257,13 @@ select,
   top: calc(44px + env(safe-area-inset-top) + 4px + 32px + 8px);
   bottom: auto;
 }
+/* A full phone panel brings guided actions up to the top. Keep transient
+   messages in the strip below the bar, clear of Back, Next and Done. The
+   smallest space there is the 36 px live strip plus the 16 px grabber. */
+.layout-phone:has(.detent-full .sheet-lead) .toast {
+  top: calc(44px + env(safe-area-inset-top));
+  padding-block: 3px;
+}
 /* Over a full-screen dialog (the part library) it sits below the dialog's head row, so it never
    covers the title or Done; below the workflow's overlay head as well when that is up. */
 body:has(.modal-backdrop.full) .layout-phone .toast {
