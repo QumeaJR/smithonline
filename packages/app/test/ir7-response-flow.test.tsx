@@ -10,7 +10,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyDesign, identify } from '../src/lib/design';
 import { useDesignStore } from '../src/store/useDesignStore';
@@ -164,6 +164,13 @@ describe('the Response sweep', () => {
     fireEvent.change(input, { target: { value: '2.5G' } });
     fireEvent.blur(input);
     expect(store().design.sweep.stop).toBe(2.5e9);
+    const range = screen.getByRole('group', { name: 'Response sweep' });
+    expect(range.textContent).toContain('1.225 GHz to 4.9 GHz, 201 linear points');
+    fireEvent.click(within(range).getByRole('switch', { name: 'Use sweep for chart and exports' }));
+    expect(range.textContent).toContain('500 MHz to 2.5 GHz, 51 linear points');
+    expect(store().design.sweep.enabled).toBe(true);
+    act(() => store().undo());
+    expect(store().design.sweep.enabled).toBe(false);
     expect(preset()).toBeNull();
     expect(screen.getByText(/Transmission and reflection, dB/)).toBeTruthy();
   });

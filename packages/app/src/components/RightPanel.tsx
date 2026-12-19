@@ -37,7 +37,7 @@ import { NumberList } from './NumberList';
 import { HelpLink } from './HelpLink';
 import { TwoPortPanel } from './TwoPortPanel';
 import { Button } from './ui/Button';
-import { SweepFields } from './SweepFields';
+import { FrequencySweepSwitch, SweepFields } from './SweepFields';
 import { Segmented } from './ui/Segmented';
 import { Switch } from './ui/Switch';
 import { EmptyState } from './ui/EmptyState';
@@ -238,19 +238,21 @@ export function RightPanel({ result: ideal, sweep, realized }: RightPanelProps) 
         <HelpLink section="response-view" topic="the sweep" />
       </h2>
       <div className="sweep-settings">
-        <Switch
-          checked={design.sweep.enabled}
-          onChange={(enabled) => {
-            setSweep({ enabled });
-            useDesignStore.getState().setMessage(null);
-          }}
-        >
-          {datapointSweep
-            ? design.sweep.loads?.length
+        {datapointSweep ? (
+          <Switch
+            checked={design.sweep.enabled}
+            onChange={(enabled) => {
+              setSweep({ enabled });
+              useDesignStore.getState().setMessage(null);
+            }}
+          >
+            {design.sweep.loads?.length
               ? `Apply the network to the ${loads.length} measured rows of ${design.sweep.loadsName ?? 'the imported file'}`
-              : `Apply the network to the ${loads.length} points of the user datapoints`
-            : 'Show sweep on Smith chart'}
-        </Switch>
+              : `Apply the network to the ${loads.length} points of the user datapoints`}
+          </Switch>
+        ) : (
+          <FrequencySweepSwitch />
+        )}
         {(antenna || importedInfo) && (
           <div className="fit-quality small" data-testid="load-model" data-tour="numbers.loadModel">
             {antenna ? (

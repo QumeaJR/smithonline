@@ -194,7 +194,7 @@ describe('start guide in the application', () => {
     render(<App />);
     await user.click(screen.getByRole('button', { name: 'Close the start guide' }));
     act(() => useHelp.getState().openHelp());
-    const dialog = screen.getByRole('dialog', { name: /Help/ });
+    const dialog = await screen.findByRole('dialog', { name: /Help/ });
     await user.click(within(dialog).getByRole('button', { name: 'Show the start guide' }));
     expect(screen.queryByRole('dialog', { name: /Help/ })).toBeNull();
     expect(screen.getByRole('region', { name: 'Start guide' })).toBeTruthy();

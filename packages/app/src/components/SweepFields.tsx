@@ -1,3 +1,6 @@
+import { fmtFrequency } from '../lib/format';
+import { exportBand } from '../lib/simexport';
+import { Switch } from './ui/Switch';
 import { MAX_SWEEP_POINTS } from '../lib/datapoints';
 import { useDesignStore } from '../store/useDesignStore';
 import { Field } from './ui/Field';
@@ -35,5 +38,31 @@ export function SweepFields({ label = 'Sweep' }: { readonly label?: string }) {
         ariaLabel={`${label} points`}
       />
     </div>
+  );
+}
+
+/** Use the writer's actual band, including its measured and fallback ranges. */
+export function ExportRange() {
+  const { start, stop, points } = exportBand(useDesignStore((s) => s.design));
+  return (
+    <>
+      {fmtFrequency(start)} to {fmtFrequency(stop)}, {points} linear points
+    </>
+  );
+}
+
+export function FrequencySweepSwitch() {
+  const enabled = useDesignStore((s) => s.design.sweep.enabled);
+  return (
+    <Switch
+      checked={enabled}
+      onChange={(on) => {
+        const store = useDesignStore.getState();
+        store.setSweep({ enabled: on });
+        store.setMessage(null);
+      }}
+    >
+      Use sweep for chart and exports
+    </Switch>
   );
 }

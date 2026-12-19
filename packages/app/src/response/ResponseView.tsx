@@ -29,7 +29,8 @@ import { PlotPanel } from './PlotPanel';
 import { validRange, type Range } from '../lib/plotZoom';
 import { ZoomChip } from './ZoomChip';
 import { useThemeToken } from './useThemeToken';
-import { SweepFields } from '../components/SweepFields';
+import { designHasDatapointSweep } from '../lib/datapoints';
+import { ExportRange, FrequencySweepSwitch, SweepFields } from '../components/SweepFields';
 import { IconChevronDown, IconClose } from '../components/ui/icons';
 import { Button } from '../components/ui/Button';
 import { Segmented } from '../components/ui/Segmented';
@@ -457,8 +458,12 @@ export function ResponseView({
         )}
       </div>
       {editingRange && !measured && (
-        <div className="sweep-settings">
+        <div className="sweep-settings" role="group" aria-label="Response sweep">
           <SweepFields label="Response sweep" />
+          {!designHasDatapointSweep(design) && response && <FrequencySweepSwitch />}
+          <span className="small muted">
+            S2P and live S-Plot use <ExportRange />.
+          </span>
         </div>
       )}
       {outsideSweep ? (

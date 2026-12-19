@@ -31,6 +31,7 @@ import {
   shareUrl,
 } from '../lib/share';
 import { useDesignStore } from '../store/useDesignStore';
+import { ExportRange } from './SweepFields';
 import { OPEN_BUILD_BOARD } from '../lib/tourUi';
 
 import { openImportText, useImported } from '../lib/importDialog';
@@ -400,8 +401,12 @@ export function useHeaderActions(
     {
       label: 'Touchstone S-parameters (.s2p)',
       tour: 'file.export.s2p',
-      description:
-        'As built: realized values, losses, packages, board; without its load, over the measured band of a measured load or the sweep when a frequency sweep is on, else 0.5 f to 2 f',
+      description: (
+        <>
+          <ExportRange />. As built with realized values, losses, packages and board where enabled.
+          Excludes the load.
+        </>
+      ),
       onSelect: () => {
         const done = exportSim(
           `${safeName}.s2p`,
