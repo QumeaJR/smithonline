@@ -123,7 +123,10 @@ export function AntennaVerification(props: Props) {
             size="sm"
             ariaLabel="Verify measurements"
             value={view}
-            onChange={show}
+            onChange={(next) => {
+              show(next);
+              if (phone && next === 'history') tabs.current?.scrollIntoView?.({ block: 'start' });
+            }}
             options={[
               { value: 'build', label: 'Inspect build' },
               { value: 'history', label: 'Tuning history' },

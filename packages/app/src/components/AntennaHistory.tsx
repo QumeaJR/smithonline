@@ -159,7 +159,7 @@ export function AntennaHistory({ study, z0, inspect }: Props) {
           </label>
         )}
       </div>
-      <div ref={plot}>
+      <div className="history-target" ref={plot}>
         <HistoryPlot
           entries={entries}
           sweep={sweep}

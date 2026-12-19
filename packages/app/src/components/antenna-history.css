@@ -16,7 +16,7 @@
   flex-wrap: wrap;
 }
 .history-controls label {
-  flex: 1 1 124px;
+  flex: 1 1 166px;
   margin: 0;
   font-size: 11.5px;
 }
@@ -137,7 +137,14 @@
 .history-build .bench-changes li:last-child {
   border: 0;
 }
-@media (pointer: coarse) {
+@media (max-width: 700px), (pointer: coarse) {
+  .bench-tabs,
+  .history-target {
+    scroll-margin-block: 58px 64px;
+  }
+  .history-controls label {
+    flex-basis: 228px;
+  }
   .history-build .btn,
   .history-row button {
     min-height: 36px;
