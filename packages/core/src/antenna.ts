@@ -133,7 +133,8 @@ function ceiling(rows: readonly AntennaSample[], f: number): number {
   return lo;
 }
 
-function gammaAt(c: AntennaCondition, frequency: number): Complex {
+/** Interpolate complex S11 in the sweep's own real reference, without extrapolation. */
+export function antennaGammaAt(c: AntennaCondition, frequency: number): Complex {
   const i = ceiling(c.points, frequency);
   const b = c.points[i]!;
   if (frequency === b.frequency) return b.gamma;
@@ -148,7 +149,7 @@ function gammaAt(c: AntennaCondition, frequency: number): Complex {
 /** Inspection at any measured frequency, including suspect rows. The optimizer
  * separately checks passivity of all the points on which its result depends. */
 export function antennaZAt(c: AntennaCondition, frequency: number): Complex {
-  return gammaToZ(gammaAt(c, frequency), c.z0);
+  return gammaToZ(antennaGammaAt(c, frequency), c.z0);
 }
 
 /** Inclusive bounds of native samples used, including the two brackets of
@@ -188,7 +189,7 @@ export function readAntenna(name: string, text: string, band?: AntennaBand): Ant
   )
     throw new Error('Frequencies must be positive and strictly increasing.');
   checkBand(c, band);
-  const edge = (frequency: number) => ({ frequency, gamma: gammaAt(c, frequency) });
+  const edge = (frequency: number) => ({ frequency, gamma: antennaGammaAt(c, frequency) });
   const selected = {
     ...c,
     points: [

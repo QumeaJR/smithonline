@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   checkAntennaMeasurements,
+  measuredBuildBand,
   measuredBuildPeaks,
   sharedPartOptions,
   checkAntennaSwap,
@@ -576,4 +577,82 @@ it('rejects invalid links and conflicting tolerances instead of silently droppin
     { ...linked, network: [{ ...el, package: '0402' as const }] },
   ])
     expect(() => checkAntennaMeasurements(args)).toThrow(/shared part/);
+});
+
+it('overlays only enabled radio ports on a common grid and preserves deep and perfect nulls', () => {
+  const matched = scan('matched', 50, () => complex(50));
+  const offGrid = 987654321;
+  const irregular = {
+    ...matched,
+    name: 'irregular',
+    points: [
+      matched.points[0]!,
+      { frequency: offGrid, gamma: complex(-0.5) },
+      matched.points.at(-1)!,
+    ],
+  };
+  const deep = {
+    ...matched,
+    name: 'deep',
+    points: matched.points.map((p) => ({ ...p, gamma: complex(1e-19) })),
+  };
+  const { frequencies, traces } = measuredBuildBand(
+    [{ ...matched, built: false }, matched, { ...irregular, enabled: false }, irregular, deep],
+    band,
+    50,
+  );
+  expect(traces).toHaveLength(3);
+  expect(frequencies[0]).toBe(band.start);
+  expect(frequencies.at(-1)).toBe(band.stop);
+  const i = frequencies.indexOf(offGrid);
+  expect(i).toBeGreaterThan(0);
+  expect(traces[0]!.magnitudes.every((x) => x === 0)).toBe(true);
+  expect(traces[0]!.vswr).toBe(1);
+  expect(traces[0]!.frequency).toBe(band.start);
+  expect(traces[1]!.magnitudes[i]).toBe(0.5);
+  expect(traces[1]!.vswr).toBe(3);
+  expect(traces[1]!.frequency).toBe(offGrid);
+  expect(traces[2]!.magnitudes[i]).toBe(1e-19);
+  expect(() => measuredBuildBand([matched], band, 0)).toThrow(/reference/);
+});
+
+it('interpolates complex waves at 75 ohms before comparing them in a 50 ohm history', () => {
+  const matched = scan('radio', 50, () => complex(50));
+  const rotated = {
+    ...matched,
+    name: 'rotated',
+    z0: 75,
+    points: [
+      { frequency: band.start, gamma: complex(0, -0.5) },
+      { frequency: band.stop, gamma: complex(0, 0.5) },
+    ],
+  };
+  const { frequencies, traces } = measuredBuildBand([matched, rotated], band, 50);
+  // The two waves cancel in the 75 ohm file. At band centre Zin = 75 ohms.
+  expect(traces[1]!.magnitudes[frequencies.indexOf(1e9)]).toBeCloseTo(0.2, 14);
+  // Endpoints are 45 ± j60 ohms.
+  expect(traces[1]!.magnitudes[0]).toBeCloseTo(Math.hypot(5, 60) / Math.hypot(95, 60), 14);
+  const direct = measuredBuildPeaks(rotated, matched, [band])[0]!;
+  expect(traces[1]!.vswr).toBeCloseTo(direct.reference.vswr, 13);
+  expect(traces[1]!.frequency).toBe(direct.reference.frequency);
+});
+
+it('never extrapolates, bridges an invalid row, or drops a valid second band from the history', () => {
+  const full = scan('full', 50, () => complex(25));
+  const suspect = {
+    ...full,
+    name: 'suspect',
+    raw: true,
+    points: full.points.map((p, i) => (i === 100 ? { ...p, gamma: complex(1.01) } : p)),
+  };
+  const lower = { ...full, name: 'lower', points: full.points.slice(0, 90) };
+  const scans = [full, suspect, lower];
+  const all = measuredBuildBand(scans, band, 50);
+  expect(all.traces[0]!.vswr).toBeCloseTo(2, 12);
+  expect(all.traces.slice(1)).toEqual([null, null]);
+  expect(measuredBuildBand(scans, { ...band, stop: 980e6 }, 50).traces.every(Boolean)).toBe(true);
+  expect(measuredBuildBand(scans, { ...band, start: 1000.1e6 }, 50).traces[1]).toBeNull();
+  const high = measuredBuildBand(scans, { ...band, start: 1000.5e6 }, 50);
+  expect(high.traces[1]!.vswr).toBeCloseTo(2, 12);
+  expect(high.traces[2]).toBeNull();
 });

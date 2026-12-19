@@ -10,7 +10,7 @@ import {
   zToGamma,
   type BenchRequest,
 } from '@smithonline/core';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BandOptimizer } from '../src/components/BandOptimizer';
 import { withBands, addTraces } from '../src/lib/antennaWorkflow';
@@ -566,4 +566,82 @@ it('keeps the swap suggestion available when saving a bare-reference comparison'
   fireEvent.click(button('Copy values to schematic'));
   expect(state().design.elements).toMatchObject([{ value: 2e-9 }]);
   expect(screen.queryByText('Next bench test')).toBeNull();
+});
+
+const historyTab = () => screen.getByRole('tab', { name: 'Tuning history' });
+const historyPanel = () => within(screen.getByRole('region', { name: 'Tuning history' }));
+
+it('shows real sweeps before confirmation, keeps drafts and opens the requested build', () => {
+  state().init(design());
+  const original = state().design;
+  render(<BandOptimizer />);
+  fireEvent.change(fitted(), { target: { value: '5' } });
+  fireEvent.click(historyTab());
+  const pane = historyPanel();
+  expect(pane.getByRole('img').querySelectorAll('polyline')).toHaveLength(2);
+  expect(pane.getByText('Fitted parts not recorded')).toBeTruthy();
+  expect(pane.queryByText(/5 nH/)).toBeNull();
+  expect(pane.queryByText(/bare.s1p/)).toBeNull();
+  const input = pane.getByLabelText<HTMLInputElement>('Inspect measured S11');
+  expect(input.value).toBe('1050000000');
+  fireEvent.keyDown(input, { key: 'ArrowLeft' });
+  expect(Number(input.value)).toBeLessThan(1050e6);
+  expect(pane.getByText(/Interpolated complex/)).toBeTruthy();
+  fireEvent.click(button('Show peak of build 01 in band 1'));
+  expect(input.value).toBe('1050000000');
+  fireEvent.click(button('Record parts for second.s1p'));
+  expect(fitted().value).toBe('5');
+  fireEvent.click(historyTab());
+  fireEvent.click(button('Inspect first.s1p'));
+  expect(fitted().value).toBe('7');
+  expect(state().design).toBe(original);
+});
+
+it('uses a fixed baseline for parts and unrounded VSWR changes, with per-band coverage', () => {
+  const d = pairedDesign();
+  const study = d.antennas!;
+  const [load, first, second] = study.conditions;
+  const middle = {
+    ...second!,
+    points: second!.points.slice(0, 2),
+    fitted: identify([{ kind: 'L', orientation: 'series', value: 4e-9 }]),
+  };
+  const last = {
+    ...second!,
+    name: 'third.s1p',
+    points: second!.points.map((p) => ({ ...p, gamma: complex(0) })),
+    fitted: identify([{ kind: 'L', orientation: 'series', value: 2e-9 }]),
+  };
+  const conditions = [load!, first!, middle, last];
+  state().init(
+    linkAntenna(d, {
+      ...study,
+      conditions,
+      bands: [
+        { start: 950e6, stop: 980e6 },
+        { start: 1010e6, stop: 1040e6 },
+      ],
+    }),
+  );
+  render(<BandOptimizer />);
+  fireEvent.click(historyTab());
+  const pane = historyPanel();
+  const third = within(pane.getByRole('article', { name: 'Build 03' }));
+  expect(third.getByText('4 nH → 2 nH')).toBeTruthy();
+  expect(pane.getByText('No complete passive sweep')).toBeTruthy();
+  expect(pane.getByText('-∞ dB')).toBeTruthy();
+  expect(pane.getByText(/Plot stops/)).toBeTruthy();
+  expect(pane.getByRole('img').innerHTML).not.toMatch(/NaN|Infinity/);
+  fireEvent.click(button('Show peak of build 03 in band 2'));
+  expect(pane.getByLabelText<HTMLSelectElement>('History band').value).toBe('1');
+  expect(pane.getByLabelText<HTMLInputElement>('Inspect measured S11').value).toBe('1010000000');
+  expect(pane.getByRole('img').querySelectorAll('polyline')).toHaveLength(2);
+  expect(third.getByText('·')).toBeTruthy();
+  fireEvent.change(pane.getByLabelText('History baseline'), { target: { value: 'first.s1p' } });
+  expect(third.getByText('7 nH → 2 nH')).toBeTruthy();
+  expect(third.queryByText('·')).toBeNull();
+  const x = 2 * Math.PI * 1040e6 * 5e-9;
+  const g = x / Math.hypot(100, x);
+  expect(third.getByText((1 - (1 + g) / (1 - g)).toFixed(3))).toBeTruthy();
+  expect(state().design.antennas!.conditions).toEqual(conditions);
 });

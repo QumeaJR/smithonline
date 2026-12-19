@@ -37,6 +37,8 @@ import { AntennaMeasurementCheck } from './AntennaMeasurementCheck';
 import { AntennaTolerances } from './AntennaTolerances';
 import { SwapSummary } from './AntennaSwap';
 import { Button } from './ui/Button';
+import { Segmented } from './ui/Segmented';
+import { AntennaHistory } from './AntennaHistory';
 import './antenna-bench.css';
 
 interface Props {
@@ -73,9 +75,13 @@ export function AntennaVerification(props: Props) {
   } | null>(null);
   const checks = study.checks ?? [];
   const hasChecks = checks.length > 0;
+  const hasHistory = study.conditions.filter((c) => c.built).length > 1;
+  const [view, show] = useState<'build' | 'history'>('build');
+  const history = hasHistory && view === 'history';
+  const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (phone && hasChecks) useShell.getState().setDetent('full');
-  }, [phone, hasChecks]);
+    if (phone && (hasChecks || hasHistory)) useShell.getState().setDetent('full');
+  }, [phone, hasChecks, hasHistory]);
   const enabled = new Set(study.conditions.filter((c) => c.enabled).map((c) => c.name));
   const available = checks.map((c) => enabled.has(c.build) && enabled.has(c.reference));
   if (!last)
@@ -111,61 +117,92 @@ export function AntennaVerification(props: Props) {
   }
   return (
     <>
-      {hasChecks && (
-        <div className="bench-saved">
-          {checks.length === 1 ? (
-            <>
-              <Button size="sm" disabled={!available[0]} onClick={() => reopen(0)}>
-                Open saved check
-              </Button>
-              <small>
-                {checks[0]!.reference} → {checks[0]!.build}
-              </small>
-            </>
-          ) : (
-            <label className="aw-choice">
-              <select
-                aria-label="Open saved check"
-                value=""
-                onChange={(e) => reopen(Number(e.target.value))}
-              >
-                <option value="" disabled>
-                  Open saved check ({checks.length})
-                </option>
-                {checks.map((c, i) => (
-                  <option key={i} disabled={!available[i]} value={i}>
-                    {c.reference} → {c.build}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {available.includes(false) && <small>Enable both scans to reopen a check.</small>}
+      {hasHistory && (
+        <div className="bench-tabs" ref={tabs}>
+          <Segmented
+            size="sm"
+            ariaLabel="Verify measurements"
+            value={view}
+            onChange={show}
+            options={[
+              { value: 'build', label: 'Inspect build' },
+              { value: 'history', label: 'Tuning history' },
+            ]}
+          />
         </div>
       )}
-      <div className="antenna-line bench-heading">
-        <h3>Measured build</h3>
-        <span>{builds.length} loaded</span>
+      {history && (
+        <>
+          <AntennaHistory
+            study={study}
+            z0={design.z0}
+            inspect={(c) => {
+              if (c !== build) select({ latest: last.points, name: c.name });
+              show('build');
+              tabs.current?.scrollIntoView?.({ block: 'start' });
+            }}
+          />
+          {actions}
+        </>
+      )}
+      <div hidden={history}>
+        {hasChecks && (
+          <div className="bench-saved">
+            {checks.length === 1 ? (
+              <>
+                <Button size="sm" disabled={!available[0]} onClick={() => reopen(0)}>
+                  Open saved check
+                </Button>
+                <small>
+                  {checks[0]!.reference} → {checks[0]!.build}
+                </small>
+              </>
+            ) : (
+              <label className="aw-choice">
+                <select
+                  aria-label="Open saved check"
+                  value=""
+                  onChange={(e) => reopen(Number(e.target.value))}
+                >
+                  <option value="" disabled>
+                    Open saved check ({checks.length})
+                  </option>
+                  {checks.map((c, i) => (
+                    <option key={i} disabled={!available[i]} value={i}>
+                      {c.reference} → {c.build}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {available.includes(false) && <small>Enable both scans to reopen a check.</small>}
+          </div>
+        )}
+        <div className="antenna-line bench-heading">
+          <h3>Measured build</h3>
+          <span>{builds.length} loaded</span>
+        </div>
+        <label className="aw-choice">
+          <select
+            aria-label="Measured build"
+            value={build.name}
+            onChange={(e) => select({ latest: last.points, name: e.target.value })}
+          >
+            {builds.map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Bench
+          key={JSON.stringify([build.name, open?.sequence])}
+          {...props}
+          actions={history ? null : actions}
+          build={build}
+          open={open}
+        />
       </div>
-      <label className="aw-choice">
-        <select
-          aria-label="Measured build"
-          value={build.name}
-          onChange={(e) => select({ latest: last.points, name: e.target.value })}
-        >
-          {builds.map((c) => (
-            <option key={c.name} value={c.name}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <Bench
-        key={JSON.stringify([build.name, open?.sequence])}
-        {...props}
-        build={build}
-        open={open}
-      />
     </>
   );
 }

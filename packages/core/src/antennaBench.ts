@@ -4,6 +4,8 @@ import { cabs, cadd, csub, cmul, cdiv, complex, type Complex } from './complex.j
 import { zToGamma, vswr } from './conversions.js';
 import { ladderAbcd, type Element } from './elements.js';
 import {
+  MAX_ANTENNAS,
+  antennaGammaAt,
   antennaGrid,
   antennaZAt,
   assessAntennas,
@@ -507,6 +509,51 @@ export function checkAntennaSwap(
   return { discrepancy, baseline: predict(network), swap: predict(test) };
 }
 
+// Keep very deep nulls in the original reference. When references differ,
+// interpolate complex S11 before converting through impedance.
+function buildMagnitude(scan: AntennaCondition, frequency: number, z0: number) {
+  const g = cabs(
+    scan.z0 === z0 ? antennaGammaAt(scan, frequency) : zToGamma(antennaZAt(scan, frequency), z0),
+  );
+  if (!(g < 1)) throw new Error('Check passivity in the selected reference.');
+  return g;
+}
+
+/** Direct radio-port observations, in import order. Validate each build on
+ * this band alone. One incomplete scan must neither truncate the band nor
+ * prevent comparison of the other boards. Include every usable scan's
+ * native rows, endpoints and verification grid for a common cursor. */
+export function measuredBuildBand(
+  conditions: readonly AntennaCondition[],
+  band: AntennaBand,
+  z0: number,
+) {
+  if (!(z0 > 0 && Number.isFinite(z0))) throw new Error('Use a positive real reference.');
+  if (conditions.length > MAX_ANTENNAS) throw new Error('Too many measurements.');
+  const builds = conditions.filter((c) => c.built && c.enabled);
+  const grid = new Set<number>();
+  const available = builds.map((scan) => {
+    try {
+      for (const frame of antennaGrid(observed(scan, [band], 0), true)) grid.add(frame.frequency);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  const frequencies = [...grid].sort((a, b) => a - b);
+  const traces = builds.map((scan, index) => {
+    if (!available[index]) return null;
+    try {
+      const magnitudes = frequencies.map((f) => buildMagnitude(scan, f, z0));
+      const peak = magnitudes.reduce((a, m, i) => (m > magnitudes[a]! ? i : a), 0);
+      return { magnitudes, vswr: vswr(magnitudes[peak]!), frequency: frequencies[peak]! };
+    } catch {
+      return null;
+    }
+  });
+  return { band, frequencies, traces };
+}
+
 /** Both scans describe the radio port. Normalize at the selected VNA reference
  * before comparing. The two peaks can occur at different frequencies. */
 export function measuredBuildPeaks(
@@ -531,9 +578,7 @@ export function measuredBuildPeaks(
         frequency = 0;
       for (const { frequency: f } of grid) {
         if (f < band.start || f > band.stop) continue;
-        const g = cabs(zToGamma(antennaZAt(scan, f), build.z0));
-        if (!(g < 1)) throw new Error('Check passivity in the selected reference.');
-        const value = vswr(g);
+        const value = vswr(buildMagnitude(scan, f, build.z0));
         if (value > worst) {
           worst = value;
           frequency = f;
