@@ -4692,6 +4692,21 @@ select,
   padding-inline: 6px;
 }
 
+/* Leave room for S-Plot beside Undo on a 320 px screen. Keep the touch targets. */
+@media (max-width: 359px) {
+  .topbar.phone-bar {
+    gap: 2px;
+    padding-inline: max(4px, env(safe-area-inset-left)) max(4px, env(safe-area-inset-right));
+  }
+  .phone-bar .view-tabs {
+    margin-inline: 0;
+  }
+  .phone-bar .view-tabs .segmented-option {
+    min-width: 44px;
+    padding-inline: 4px;
+  }
+}
+
 /* The phone's chart hero: full width, square, pinned under the top bar. Under it the pinned
    schematic strip (--pinned-strip-h, set by the shell: 84 px, 56 px for an empty ladder), then
    peek and the half floor (lib/layout.ts HALF_FLOOR = 108 px), so the half sheet starts where
