@@ -29,6 +29,7 @@ import {
 } from '@smithonline/core';
 import { useSyncExternalStore } from 'react';
 import type { FitRequest, FitResponse } from '../workers/fit.worker';
+import { antennaLoadModel, isAntennaModel } from './antennaLink';
 import type { Design } from './design';
 import { fmtFrequency, fmtSig } from './format';
 
@@ -131,11 +132,14 @@ function usableCount(points: readonly SweepLoad[]): number {
 }
 
 /**
- * The load model of a point list at the design's Z0: the fitted model from
+ * For a linked antenna, use the original S11 interpolation. For other
+ * imported points at the design's Z0, use the fitted model from
  * six rows (fitted in the worker; linear interpolation, reason 'pending',
  * until it is ready), linear interpolation below that.
  */
 export function pointsLoadModel(points: readonly SweepLoad[], z0: number): LoadModel {
+  const antenna = antennaLoadModel(points);
+  if (antenna) return antenna;
   if (typeof Worker === 'undefined' || usableCount(points) < FIT_MIN_POINTS)
     return interpolatedLoad(points, { z0 });
   let byZ0 = fitCache.get(points);
@@ -190,6 +194,7 @@ const LINEAR = 'joined by linear interpolation of R and X';
  * inside, so it reads in a sentence that has one.
  */
 export function loadModelText(info: MeasuredLoadInfo): string {
+  if (isAntennaModel(info)) return 'linear interpolation of complex S11 in the file reference';
   const fit = info.fit;
   const limit = fmtSig(FIT_MAX_RESIDUAL, 2);
   switch (info.reason) {
@@ -229,6 +234,8 @@ export function beyondDataText(info: MeasuredLoadInfo, f1: number, f2: number): 
   const { below, above } = beyondData(info, f1, f2);
   if (!below && !above) return null;
   const side = below && above ? 'both ends' : below ? 'below' : 'above';
+  if (isAntennaModel(info))
+    return `Choose a band within ${fmtFrequency(info.band[0])} to ${fmtFrequency(info.band[1])}. Antenna measurements cannot be extrapolated.`;
   const held =
     info.mode === 'fitted'
       ? 'the fitted model is followed 5 % past the data and held at its value there'

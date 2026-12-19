@@ -3,8 +3,6 @@ import {
   feasibility,
   measuredLoadInfo,
   limitCost,
-  primaryValueOf,
-  withPrimaryValue,
   OPTIMIZE_FAIL,
   scoringFrequencies,
   sweepPoints,
@@ -24,13 +22,15 @@ import {
   measuredPoints,
 } from '../lib/measuredLoad';
 import { designLadder, effectiveElements } from '../lib/realize';
-import { elementName, elementSummary } from '../lib/elements';
-import { optimizationIndices, type Design } from '../lib/design';
+import { optimizationIndices, tunedElements, type Design } from '../lib/design';
 import { fmtFrequency, fmtNum } from '../lib/format';
 import { startOptimizer, type OptimizeJob } from '../lib/optimizer';
 import { useDesignStore } from '../store/useDesignStore';
 import { emitTourEvent } from '../lib/tourEvents';
-import { useReportJob } from '../store/useJobs';
+import { useJobs, useReportJob } from '../store/useJobs';
+import { AntennaMatcher, type OverlayHandler } from './AntennaMatcher';
+import { OptimizerParts } from './OptimizerParts';
+import { Segmented } from './ui/Segmented';
 import { Button } from './ui/Button';
 import { Progress } from './ui/Progress';
 import { EmptyState } from './ui/EmptyState';
@@ -59,7 +59,44 @@ function bandPoints(points: number): number {
  * brings the previous design back. The tool head (or the phone's sheet)
  * around it carries its name and close button.
  */
-export function BandOptimizer() {
+export function BandOptimizer({
+  onOverlay,
+  initialStep,
+  importPanel,
+}: {
+  importPanel?: import('react').ReactNode;
+  onOverlay?: OverlayHandler;
+  initialStep?: 'circuit' | 'bands' | 'results' | undefined;
+} = {}) {
+  const study = useDesignStore((s) => s.design.antennas);
+  const busy = useJobs((s) => !!s.jobs.optimize);
+  const [mode, setMode] = useState<'single' | 'antennas' | null>(null);
+  const current = importPanel ? 'antennas' : (mode ?? (study ? 'antennas' : 'single'));
+  return (
+    <>
+      <div className="optimizer-mode" onPointerDown={(e) => e.stopPropagation()}>
+        <Segmented
+          ariaLabel="Optimization mode"
+          size="sm"
+          value={current}
+          onChange={setMode}
+          options={[
+            { value: 'single', label: 'Single load', disabled: busy || !!importPanel },
+            { value: 'antennas', label: 'Antenna matching', disabled: busy },
+          ]}
+        />
+      </div>
+      {importPanel ??
+        (current === 'antennas' ? (
+          <AntennaMatcher initialStep={initialStep} onOverlay={onOverlay} />
+        ) : (
+          <SingleOptimizer />
+        ))}
+    </>
+  );
+}
+
+function SingleOptimizer() {
   const design = useDesignStore((s) => s.design);
   const next = useDesignStore((s) => s.future[0]);
   const [job, setJob] = useState<OptimizeJob | null>(null);
@@ -83,12 +120,7 @@ export function BandOptimizer() {
     () => (validBand ? sweepPoints(start, stop, bandPoints(points)) : []),
     [validBand, start, stop, points],
   );
-  const adjustable = design.elements.flatMap((el, i) =>
-    primaryValueOf(el) === null ? [] : [{ el, i }],
-  );
   const varied = optimizationIndices(design.elements);
-  const fixedCount = adjustable.length - varied.length;
-  const { setOptimizerFixed } = useDesignStore.getState();
   // The load across the band: the measured load of a datapoint sweep (fitted from six points),
   // else the fixed load.
   const measured = hasMeasuredLoad(design);
@@ -160,12 +192,7 @@ export function BandOptimizer() {
         }
         // Transfer only the tuned values. Persisting the worker's effective Q would
         // silently turn inherited defaults into permanent per-element overrides.
-        const elements = design.elements.map((el, i) => {
-          if (el.fixedForOptimization || primaryValueOf(el) === null) return el;
-          const candidate = raw.elements[i];
-          const value = candidate ? primaryValueOf(candidate) : null;
-          return value === null ? el : withPrimaryValue(el, value);
-        });
+        const elements = tunedElements(design, raw);
         const result = {
           before: current,
           after: score(effectiveElements({ ...design, elements })),
@@ -258,60 +285,7 @@ export function BandOptimizer() {
           }}
         />
       )}
-      {adjustable.length === 0 ? (
-        <div className="row">
-          Add a tunable element to optimize. RLC blocks and library parts stay fixed.
-        </div>
-      ) : (
-        <>
-          <details className="optimizer-fixed row">
-            <summary>
-              Fix values · {fixedCount} of {adjustable.length} fixed
-            </summary>
-            <div className="actions">
-              <Button
-                size="sm"
-                disabled={!!job || !varied.length}
-                onClick={() => setOptimizerFixed('all', true)}
-              >
-                Fix all
-              </Button>
-              <Button
-                size="sm"
-                disabled={!!job || !fixedCount}
-                onClick={() => setOptimizerFixed('all', false)}
-              >
-                Release all
-              </Button>
-            </div>
-            <div className="optimizer-parts">
-              {adjustable.map(({ el, i }) => (
-                <label key={el.id}>
-                  <input
-                    type="checkbox"
-                    disabled={!!job}
-                    checked={!!el.fixedForOptimization}
-                    onChange={(e) => setOptimizerFixed(i, e.target.checked)}
-                  />
-                  <span>
-                    {i + 1} · {elementName(el)}
-                  </span>
-                  <span className="mono">{elementSummary(el)}</span>
-                </label>
-              ))}
-            </div>
-            <div>
-              Checked values stay in the network at their current settings. Tolerance and Realize
-              are unchanged.
-            </div>
-          </details>
-          <div className="row">
-            {varied.length === 0
-              ? 'All tunable values are fixed. Release at least one to optimize.'
-              : `Varies ${varied.length} of ${design.elements.length} elements. Lumped parts stay between Z0 / 25 and 10 Z0 of reactance at band centre, lines and stubs between 10° and 170°.`}
-          </div>
-        </>
-      )}
+      <OptimizerParts busy={!!job} />
       {loadInfo && (
         <div className="row measured-load-note">
           {measuredLoadLine(loadInfo, design.sweep.loadsName)}

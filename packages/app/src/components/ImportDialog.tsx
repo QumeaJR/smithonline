@@ -25,7 +25,8 @@ interface ImportDialogProps {
  * every row (Smith V4.1 "sweep versus datapoints"). A file that went to the
  * S-Plot list as well can be opened there.
  */
-export function ImportDialog({ file, onClose }: ImportDialogProps) {
+export function ImportDialog(props: ImportDialogProps) {
+  const { file, onClose } = props;
   const design = useDesignStore((s) => s.design);
   const {
     updateFollowingDevice: update,

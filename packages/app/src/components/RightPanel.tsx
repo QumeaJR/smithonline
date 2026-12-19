@@ -68,6 +68,7 @@ export function RightPanel({ result: ideal, sweep, realized }: RightPanelProps) 
   const result = realizedOn ? realized.realization.result : ideal;
   const sel = selected !== null ? result.info[selected] : undefined;
   const datapointSweep = designHasDatapointSweep(design);
+  const antenna = !!design.antennas?.bands?.length;
   const loads = sweepLoadsOf(design);
   const dpCount = userDatapoints(design).length;
   const slot = startIndex(design);
@@ -251,23 +252,34 @@ export function RightPanel({ result: ideal, sweep, realized }: RightPanelProps) 
               : `Apply the network to the ${loads.length} points of the user datapoints`
             : 'Sweep the input impedance'}
         </Switch>
-        {importedInfo && (
+        {(antenna || importedInfo) && (
           <div className="fit-quality small" data-testid="load-model" data-tour="numbers.loadModel">
-            <span className={importedInfo.mode === 'fitted' ? '' : 'warn-text'}>
-              Load model: {loadModelText(importedInfo)}
-            </span>
-            {importedInfo.fit && importedInfo.mode === 'fitted' && (
+            {antenna ? (
               <span className="muted">
-                {' '}
-                (RMS {fmtResidual(importedInfo.fit.rms)}), followed 5 % past the data
+                DP1 follows the antenna at the design frequency. Between rows, the chart uses
+                complex S11 interpolated in the file reference.
               </span>
+            ) : (
+              importedInfo && (
+                <>
+                  <span className={importedInfo.mode === 'fitted' ? '' : 'warn-text'}>
+                    Load model: {loadModelText(importedInfo)}
+                  </span>
+                  {importedInfo.fit && importedInfo.mode === 'fitted' && (
+                    <span className="muted">
+                      {' '}
+                      (RMS {fmtResidual(importedInfo.fit.rms)}), followed 5 % past the data
+                    </span>
+                  )}
+                  .{' '}
+                  <span className="muted">
+                    {datapointSweep
+                      ? 'Optimize band, Broadband, Tolerance over the band, the usable band and the Response view use it.'
+                      : 'With the frequency sweep the band tools use the fixed load instead.'}
+                  </span>
+                </>
+              )
             )}
-            .{' '}
-            <span className="muted">
-              {datapointSweep
-                ? 'Optimize band, Broadband, Tolerance over the band, the usable band and the Response view use it.'
-                : 'With the frequency sweep the band tools use the fixed load instead.'}
-            </span>
             {/* On its own line: never after the note's last word at any width. */}
             <div className="fit-switch">
               <Switch
@@ -281,7 +293,7 @@ export function RightPanel({ result: ideal, sweep, realized }: RightPanelProps) 
             </div>
           </div>
         )}
-        {datapointSweep && (
+        {datapointSweep && !antenna && (
           <p className="muted small">
             Each point is swept at its own frequency and drawn as SP marker.{' '}
             <Button

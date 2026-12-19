@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useDesignStore } from '../store/useDesignStore';
 import { isWorkflow, useTourStore, workflowSteps } from '../store/useTourStore';
+import { useJobs } from '../store/useJobs';
 import { useShell } from '../store/useShell';
 import { useEscapeLayer } from '../lib/overlay';
 import { tourSnapshot } from '../lib/tourSnapshot';
@@ -102,6 +103,9 @@ export function TourPanel({ mode = 'panel', overlay = false }: TourPanelProps) {
   const tour = useTourStore((s) => s.tour);
   const step = useTourStore((s) => s.step);
   const missing = useTourStore((s) => s.missing);
+  const loadOnChart = useDesignStore((s) => s.view === 'chart' && s.chart.measuredLoad);
+  const matchJob = useJobs((s) => s.jobs.match);
+  const toleranceJob = useJobs((s) => s.jobs.montecarlo);
   const seen = useTourStore((s) => s.seen);
   const entryDesign = useTourStore((s) => s.entryDesign);
   // The step's predicate holds: it is done (it waits for Next when it held on show).
@@ -150,12 +154,30 @@ export function TourPanel({ mode = 'panel', overlay = false }: TourPanelProps) {
     const following = workflow.next ? WORKFLOWS.find((w) => w.id === workflow.next) : undefined;
     const chain = last && following && following.requires !== 'd6' && following.requires !== 'd7';
     // A step done by the user may take its anchor away (a menu item, Freeze): not "missing".
-    const lost = missing && current.anchor !== undefined && !done;
+    // These Run controls are replaced by Stop while the worker is active.
+    // The user is already at the right tool. Keep their place until results arrive.
+    const job =
+      current.anchor === 'match.broadband.run' || current.anchor === 'match.rft.run'
+        ? matchJob
+        : current.anchor === 'tolerance.run'
+          ? toleranceJob
+          : null;
+    const waiting = job && !done ? job : null;
+    // Showing the fitted load on the chart intentionally puts the Numbers
+    // panel away on a phone. Leave the chart exposed until the user goes on.
+    const viewingLoad = current.anchor === 'numbers.loadModel' && loadOnChart && missing;
+    const lost = missing && current.anchor !== undefined && !done && !waiting && !viewingLoad;
     // A step that is done offers no doIt any more (its effect is there); Next goes on.
-    const action = done && !lost ? null : stepAction(current, lost, design);
+    const action = done || waiting || viewingLoad ? null : stepAction(current, lost, design);
     const snapshot = tourSnapshot(seen, entryDesign ?? undefined);
-    const text = keepUnits(stepText(current, design, snapshot));
-    const nextButton = last ? (
+    const text = waiting
+      ? 'Running. ' + waiting.label + '. Results will appear here when ready.'
+      : keepUnits(stepText(current, design, snapshot));
+    const nextButton = waiting ? (
+      <button className="btn" disabled>
+        Running…
+      </button>
+    ) : last ? (
       chain ? (
         <button className="btn primary" onClick={() => finish(true)}>
           Next: {(following as Workflow).short}
@@ -194,6 +216,11 @@ export function TourPanel({ mode = 'panel', overlay = false }: TourPanelProps) {
           {overlay && backButton(back, step)}
           {headButtons && actionButton}
           {headButtons && nextButton}
+          {headButtons && last && chain && (
+            <button className="btn quiet" onClick={() => finish(false)}>
+              Done
+            </button>
+          )}
           {closeButton}
         </div>
       );

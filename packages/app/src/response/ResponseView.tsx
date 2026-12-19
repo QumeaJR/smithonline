@@ -400,6 +400,19 @@ export function ResponseView({
             },
           ]}
         />
+        {design.antennas?.bands?.map((b, i) => (
+          <Button
+            size="sm"
+            key={b.start}
+            title={'Zoom to ' + fmtFrequency(b.start) + ' to ' + fmtFrequency(b.stop)}
+            pressed={xZoom?.[0] === b.start && xZoom[1] === b.stop}
+            onClick={() =>
+              setXZoom(xZoom?.[0] === b.start && xZoom[1] === b.stop ? null : [b.start, b.stop])
+            }
+          >
+            Band {i + 1}
+          </Button>
+        ))}
         {xZoom && <ZoomChip range={xZoom} onReset={() => setXZoom(null)} />}
         <span className="spacer" />
         <Button

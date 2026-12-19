@@ -2,8 +2,12 @@ import {
   complex,
   ladderFromXmlsc,
   primaryValueOf,
+  withPrimaryValue,
+  type OptimizeResult,
   readXmlsc,
   sweepValues,
+  type AntennaStudy,
+  type StockTolerance,
   type Complex,
   type Element,
   type ESeries,
@@ -188,8 +192,26 @@ export interface GainCircleSpec {
   readonly gainDb: number;
 }
 
+// Keep tolerances with their physical positions when a ladder is reordered.
+export interface SavedStockLimit extends Omit<StockTolerance, 'index'> {
+  readonly id: string;
+  readonly kind: 'L' | 'C';
+}
+
 /** Everything that describes one design; this is what undo, autosave and share links carry. */
 export interface Design {
+  /** The lists used for a built antenna network, kept only in the project. */
+  readonly antennaInventory?: {
+    source: 'values' | 'library' | 'continuous';
+    spreads?: readonly SavedStockLimit[];
+    inductors: string;
+    capacitors: string;
+    filter: string;
+  };
+  /** A study with bands drives DP1 and the sweep. Older studies are optimizer-only. */
+  readonly antennas?: AntennaStudy;
+  /** After unlinking, keep the measured marker private until it is replaced. */
+  readonly privateMarker?: true;
   readonly name: string;
   /** Reference impedance, ohm. */
   readonly z0: number;
@@ -413,4 +435,14 @@ export function designFromXmlsc(xml: string, fileName: string): Design {
 /** Strip the file extension and dashes for a display name. */
 export function nameFromFile(fileName: string): string {
   return fileName.replace(/\.[A-Za-z0-9]+$/, '').replace(/[-_]+/g, ' ');
+}
+
+/** Copy nominal values only. Never replace inherited Q, identities or fixed values. */
+export function tunedElements(design: Design, raw: OptimizeResult) {
+  return design.elements.map((el, i) => {
+    if (el.fixedForOptimization || primaryValueOf(el) === null) return el;
+    const candidate = raw.elements[i];
+    const value = candidate ? primaryValueOf(candidate) : null;
+    return value === null ? el : withPrimaryValue(el, value);
+  });
 }

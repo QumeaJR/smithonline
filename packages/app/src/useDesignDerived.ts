@@ -156,10 +156,12 @@ export function useDesignDerived(
     () => (packagedLadder ? evaluateLadder(packagedLadder) : null),
     [packagedLadder],
   );
-  const packagedSweepPoints = useMemo(
-    () => (packagedLadder ? derivedSweep(packagedLadder, design) : null),
-    [packagedLadder, design],
-  );
+  const packagedSweepPoints = useMemo(() => {
+    if (!packagedLadder) return null;
+    if (design.antennas?.bands?.length && design.sweep.enabled && design.sweep.loads)
+      return sweepDatapoints(packagedLadder, design.sweep.loads);
+    return derivedSweep(packagedLadder, design);
+  }, [packagedLadder, design]);
 
   /**
    * The load across frequency: the measured load of a datapoint sweep (the fitted model from six
@@ -191,10 +193,20 @@ export function useDesignDerived(
     if (measured) {
       const dense = Math.min(2001, Math.max(401, points));
       const grid = logX ? sweepPointsLog(lo, hi, dense) : sweepPoints(lo, hi, dense);
-      return [...new Set([...grid, ...measured.map((p) => p.frequency)])].sort((a, b) => a - b);
+      const frequencies = new Set([...grid, ...measured.map((p) => p.frequency)]);
+      if (design.antennas?.bands?.length) {
+        // Include the exact chart marker and scoring edges even between
+        // native rows. A log grid can round its endpoints outside the file.
+        frequencies.add(design.frequency);
+        for (const band of design.antennas.bands) {
+          frequencies.add(band.start);
+          frequencies.add(band.stop);
+        }
+      }
+      return [...frequencies].filter((f) => f >= lo && f <= hi).sort((a, b) => a - b);
     }
     return logX ? sweepPointsLog(lo, hi, points) : sweepPoints(lo, hi, points);
-  }, [view, logX, design.sweep, measured]);
+  }, [view, logX, design.sweep, measured, design.frequency, design.antennas]);
 
   /** The response view sweeps the band whether or not the chart locus is enabled. */
   const response = useMemo(() => {
@@ -256,9 +268,12 @@ export function useDesignDerived(
     const hi = sorted?.[sorted.length - 1]?.frequency;
     if (!sorted || lo === undefined || hi === undefined || !(hi > lo)) return null;
     const model = pointsLoadModel(design.sweep.loads ?? sorted, design.z0);
+    const curveFrequencies = sweepPoints(lo, hi, 601);
     return {
+      frequencies: sorted.map((p) => p.frequency),
+      curveFrequencies,
       points: sorted.map((p) => p.z),
-      curve: sweepPoints(lo, hi, 601).map((f) => loadAt(model, f)),
+      curve: curveFrequencies.map((f) => loadAt(model, f)),
     };
     // fits: the model arrives from the fitting worker.
     // eslint-disable-next-line react-hooks/exhaustive-deps

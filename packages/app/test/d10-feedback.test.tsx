@@ -172,10 +172,9 @@ describe('the dialog', () => {
     expect(send.disabled).toBe(false);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Attach the open design' }));
     expect(screen.getByText(/Adds about \d+ KB\./)).toBeTruthy();
-    await act(async () => {
-      fireEvent.click(send);
-      await new Promise((r) => setTimeout(r, 10));
-    });
+    fireEvent.click(send);
+    // Finish the asynchronous post before the next test resets the mock and draft.
+    expect(await screen.findByText('FB-7K3Q2M')).toBeTruthy();
     expect(renderSpy).toHaveBeenCalledTimes(1);
     expect(posted).toHaveLength(1);
     expect(posted[0]?.url).toBe('/api/feedback');
@@ -189,7 +188,6 @@ describe('the dialog', () => {
     expect(part).toBeTruthy();
     expect(part?.part?.data).toBeUndefined();
     expect(body.design).not.toContain('SYNTH-L1'.repeat(0) + 'touchstone');
-    expect(screen.getByText('FB-7K3Q2M')).toBeTruthy();
     expect(useFeedback.getState().draft.message).toBe('');
     expect(useDesignStore.getState().message).toBe('Feedback sent, reference FB-7K3Q2M');
   });
