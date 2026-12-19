@@ -460,18 +460,20 @@ export function ResponseView({
       {editingRange && !measured && (
         <div className="sweep-settings" role="group" aria-label="Response sweep">
           <SweepFields label="Response sweep" />
-          {!designHasDatapointSweep(design) && response && <FrequencySweepSwitch />}
-          <span className="small muted">
-            S2P and live S-Plot use <ExportRange />.
-          </span>
+          <div className="response-toolbar">
+            {!designHasDatapointSweep(design) && response && <FrequencySweepSwitch />}
+            <span className="small muted">
+              S2P and S-Plot · <ExportRange />
+            </span>
+          </div>
         </div>
       )}
       {outsideSweep ? (
         <div className="response-toolbar small" role="status">
-          <span className="warn-text">
+          <strong>
             Design frequency {fmtFrequency(designFrequency)} is outside the{' '}
             {measured ? 'measured band' : 'sweep'}.
-          </span>
+          </strong>
           {!measured && (
             <Button
               size="sm"
