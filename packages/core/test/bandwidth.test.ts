@@ -68,10 +68,11 @@ describe('usableBandwidth', () => {
     expect(bw).toMatchObject({ low: 90e6, high: 130e6, span: 40e6 });
   });
 
-  it('a range that does not enclose the centre falls back to the default range', () => {
-    const bw = usableBandwidth(() => 1.1, f0, 2, { min: 200e6, max: 50e6 });
-    expect(bw?.low).toBe(f0 / 8);
-    expect(bw?.high).toBe(f0 * 8);
+  it('rejects reversed bounds before calling the load model', () => {
+    const fail = () => {
+      throw new Error('outside measured range');
+    };
+    expect(usableBandwidth(fail, f0, 2, { min: 200e6, max: 50e6 })).toBeNull();
   });
 
   it('a non-finite VSWR counts as outside the limit', () => {

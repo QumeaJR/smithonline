@@ -29,23 +29,20 @@ describe('usableBandwidth options', () => {
     expect(r && Math.abs(r.high - 1.013e9)).toBeLessThan(1e3);
   });
 
-  it.fails(
-    'a search range that excludes the centre is not silently replaced by the default',
-    () => {
-      const seen: number[] = [];
-      const v = (f: number): number => {
-        seen.push(f);
-        return 1.1;
-      };
-      // The caller asks for 2 GHz to 3 GHz around a 1 GHz centre.
-      const r = usableBandwidth(v, C, 2, { min: 2e9, max: 3e9 });
-      // Either refuse (null) or never evaluate outside the requested range except the centre.
-      const outside = seen.filter((f) => f !== C && (f < 2e9 || f > 3e9));
-      expect(r === null || outside.length === 0).toBe(true);
-    },
-  );
+  it('a search range that excludes the centre is not silently replaced by the default', () => {
+    const seen: number[] = [];
+    const v = (f: number): number => {
+      seen.push(f);
+      return 1.1;
+    };
+    // The caller asks for 2 GHz to 3 GHz around a 1 GHz centre.
+    const r = usableBandwidth(v, C, 2, { min: 2e9, max: 3e9 });
+    // Either refuse (null) or never evaluate outside the requested range except the centre.
+    const outside = seen.filter((f) => f !== C && (f < 2e9 || f > 3e9));
+    expect(r === null || outside.length === 0).toBe(true);
+  });
 
-  it.fails('min above centre, max below centre, are not honoured by guessing', () => {
+  it('min above centre, max below centre, are not honoured by guessing', () => {
     const r = usableBandwidth(() => 1.1, C, 2, { min: 5e8, max: 9e8 });
     expect(r === null || r.high <= 9e8 + 1).toBe(true);
   });

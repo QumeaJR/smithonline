@@ -93,17 +93,12 @@ describe('qa r2: exact transformer band', () => {
 });
 
 describe('qa r2: exact band at extreme steps', () => {
-  // Known limit, QA round 2: at 100:1 the small-reflection synthesis is too coarse (see
-  // adv-r2-distributed.test.ts); the bands are true for the lines built.
-  it.fails(
-    'a fifth Chebyshev section does not narrow the band of four at 100:1 and |Gamma| 0.01',
-    () => {
-      const bw = (n: number): number =>
-        multisectionTransformer(50, 5000, n, { type: 'chebyshev', frequency: F, gammaMax: 0.01 })
-          .bandwidth as number;
-      expect(bw(5)).toBeGreaterThanOrEqual(bw(4));
-    },
-  );
+  it('a fifth Chebyshev section does not narrow the band of four at 100:1 and |Gamma| 0.01', () => {
+    const bw = (n: number): number =>
+      multisectionTransformer(50, 5000, n, { type: 'chebyshev', frequency: F, gammaMax: 0.01 })
+        .bandwidth as number;
+    expect(bw(5)).toBeGreaterThanOrEqual(bw(4));
+  });
 });
 
 describe('qa r2: inRange', () => {

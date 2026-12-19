@@ -91,9 +91,10 @@ export function Slider({
   };
 
   // One stable listener for the life of the slider, so the removal always matches the addition.
-  const release = useRef<(e: PointerEvent) => void>(() => undefined);
-  const [onRelease] = useState(() => (e: PointerEvent) => release.current(e));
+  const release = useRef<(e: PointerEvent | FocusEvent) => void>(() => undefined);
+  const [onRelease] = useState(() => (e: PointerEvent | FocusEvent) => release.current(e));
   const stopListening = (): void => {
+    window.removeEventListener('blur', onRelease);
     window.removeEventListener('pointerup', onRelease);
     window.removeEventListener('pointercancel', onRelease);
   };
@@ -108,15 +109,19 @@ export function Slider({
     close();
   };
   useEffect(() => {
-    release.current = (e: PointerEvent): void => {
-      if (!pointers.current.delete(e.pointerId)) return;
-      if (pointers.current.size === 0) endDrag();
+    release.current = (e): void => {
+      // The input can lose focus while the pointer keeps moving. A window
+      // losing focus can instead leave us without the final pointerup.
+      if (!('pointerId' in e)) {
+        if (e.target === window && pointers.current.size) endDrag();
+      } else if (pointers.current.delete(e.pointerId) && !pointers.current.size) endDrag();
     };
   });
 
   // Leaving the page or unmounting closes a pending keyboard run or drag.
   useEffect(
     () => () => {
+      window.removeEventListener('blur', onRelease);
       window.removeEventListener('pointerup', onRelease);
       window.removeEventListener('pointercancel', onRelease);
       pointers.current.clear();
@@ -150,6 +155,8 @@ export function Slider({
           if (timer.current !== null) close();
           open();
           if (pointers.current.size === 0) {
+            lastSent.current = null;
+            window.addEventListener('blur', onRelease);
             window.addEventListener('pointerup', onRelease);
             window.addEventListener('pointercancel', onRelease);
           }
@@ -164,7 +171,14 @@ export function Slider({
           const next = Number(e.target.value);
           if (released.current) {
             const span = Math.abs(max - min) || 1;
-            if (lastSent.current !== null && Math.abs(next - lastSent.current) <= span * 1e-9)
+            // A controlled value may have been edited externally since release.
+            // Returning to the old value is then a genuine step.
+            const last = lastSent.current;
+            if (
+              last !== null &&
+              Math.abs(next - last) <= span * 1e-9 &&
+              Math.abs(value - last) <= span * 1e-9
+            )
               return;
             released.current = false;
           }
@@ -177,8 +191,7 @@ export function Slider({
           timer.current = setTimeout(close, KEY_COALESCE_MS);
         }}
         onBlur={() => {
-          if (pointers.current.size > 0) endDrag();
-          else if (timer.current !== null) close();
+          if (timer.current !== null) close();
         }}
         onClick={onClick}
       />

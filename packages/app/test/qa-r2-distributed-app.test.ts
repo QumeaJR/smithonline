@@ -187,6 +187,20 @@ describe('qa r2: the tools as rendered', () => {
     expect(html).toContain('3 stubs, 2 lines');
   });
 
+  it('shows a narrow nonzero transformer band and describes the lossless model', () => {
+    const html = renderToString(
+      createElement(TransformerTool, {
+        zin: { re: 500000, im: 0 },
+        target: { re: 50, im: 0 },
+        onPreview: noop,
+        onClose: noop,
+      }),
+    );
+    expect(html).toContain('Lossless quarter-wave');
+    expect(html).toContain('BW 0.1275 %');
+    expect(html).not.toContain('BW 0 %');
+  });
+
   it('Transformer: a step already inside the limit does not claim an f0 ripple for Chebyshev', () => {
     // 52 to 50 ohm at |Gamma| 0.05: the Chebyshev now takes the binomial split, matched at f0.
     const html = renderToString(

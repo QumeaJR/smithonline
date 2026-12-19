@@ -58,6 +58,7 @@ function edge(
   bisections: number,
   checkpoints: readonly number[],
 ): Edge {
+  if (from === towards) return { f: from, open: true };
   const steps = fixedSteps ?? 200;
   let inside = from;
   let outside = NaN;
@@ -96,7 +97,8 @@ function edge(
   // Still inside at the end of the range.
   if (Number.isNaN(outside)) return { f: towards, open: true };
   for (let j = 0; j < bisections; j++) {
-    const mid = (inside + outside) / 2;
+    const mid = inside + (outside - inside) / 2;
+    if (mid === inside || mid === outside) break;
     if (vswrAt(mid) <= limit) inside = mid;
     else outside = mid;
   }
@@ -106,7 +108,9 @@ function edge(
 /**
  * The band around `centre` where `vswrAt(f) <= limit`. Null when the centre
  * frequency itself is outside the limit (or the limit is not above 1, or the
- * centre is not a positive frequency).
+ * centre is not a positive frequency). Explicit limits must define a finite
+ * positive interval containing the centre. Either endpoint can be the centre.
+ * Only omitted bounds get defaults. Invalid intervals return null before sampling.
  */
 export function usableBandwidth(
   vswrAt: (f: number) => number,
@@ -117,11 +121,15 @@ export function usableBandwidth(
   if (!(centre > 0) || !Number.isFinite(centre) || !(limit > 1) || !Number.isFinite(limit)) {
     return null;
   }
-  let lowest = options.min ?? 0;
-  let highest = options.max ?? 0;
-  if (!(lowest > 0) || lowest >= centre) lowest = centre / 8;
-  if (!(highest > 0) || !Number.isFinite(highest) || highest <= centre) highest = centre * 8;
-  if (!Number.isFinite(highest) || !(lowest > 0)) return null;
+  const { min: lowest = centre / 8, max: highest = centre * 8 } = options;
+  if (!(
+    lowest > 0 &&
+    lowest <= centre &&
+    centre <= highest &&
+    lowest < highest &&
+    Number.isFinite(highest)
+  ))
+    return null;
   const steps = Number.isFinite(options.steps)
     ? Math.max(1, Math.floor(options.steps as number))
     : undefined;
