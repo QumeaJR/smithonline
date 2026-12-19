@@ -1,21 +1,9 @@
 /**
- * Multi-section quarter-wave transformers by the small-reflection theory
- * (Pozar, Microwave Engineering, sections 5.6 and 5.7).
- *
- * The steps are taken in the logarithm of the impedance: section n to n + 1
- * reflects Gamma_n = ln(Z_{n+1} / Z_n) / 2, so the reflections add up to
- * Gamma(0) = ln(ZL / Z0) / 2 and the last section lands exactly on the load.
- * The total reflection is Gamma(theta) = sum Gamma_n exp(-2 j n theta), with
- * theta the electrical length of one section. Binomial coefficients make it
- * maximally flat at the centre; a Chebyshev polynomial T_N(sec(theta_m) cos theta)
- * makes it ripple at the allowed maximum over the widest band.
- *
- * The theory is first order in the reflections, so for a large step (above
- * about 2:1) the built ladder ripples higher than the limit. The bandwidth
- * reported is therefore taken from the exact response of the lines; the
- * textbook figure is kept beside it, with the worst |Gamma| inside it.
+ * Multi-section quarter-wave transformers. Use lossless wave synthesis for
+ * the lines. Retain the small-reflection design (Pozar, sections 5.6 and
+ * 5.7) for the textbook bandwidth and peak mismatch comparison.
  */
-import { cabs, cadd, cdiv, cmul, complex, csub, type Complex } from '../complex.js';
+import { cinv, csqrt, cabs, cadd, cdiv, cmul, complex, csub, type Complex } from '../complex.js';
 import type { LineElement } from '../elements.js';
 
 export type TransformerType = 'binomial' | 'chebyshev';
@@ -27,8 +15,8 @@ export interface TransformerOptions {
   /** Centre frequency, Hz: every section is a quarter wave here. */
   readonly frequency: number;
   /**
-   * Largest reflection magnitude allowed in the band, 0 to 1. It is the
-   * Chebyshev ripple level and the level the bandwidth is given for. Default 0.05.
+   * Largest reflection magnitude allowed in the band, 0 to 1. The bandwidth
+   * uses this limit. The Chebyshev peaks are at tanh(gammaMax). Default 0.05.
    */
   readonly gammaMax?: number;
   /** The same limit as a passband insertion-loss ripple in dB; overrides gammaMax. */
@@ -42,11 +30,7 @@ export interface TransformerDesign {
   readonly impedances: readonly number[];
   /** The reflection level the bandwidth and the Chebyshev ripple refer to. */
   readonly gammaMax: number;
-  /**
-   * The ripple level the Chebyshev sections were synthesized for: gammaMax,
-   * or lower for a large step, where the textbook design would ripple above
-   * the limit inside its band. Equals gammaMax for binomial.
-   */
+  /** Design parameter. Even-order Chebyshev ripple is tanh(designGamma). */
   readonly designGamma: number;
   /**
    * Fractional bandwidth (delta f / f0) around f0 over which |Gamma| of the
@@ -182,32 +166,72 @@ function synthesize(
   return { normalized, thetaM };
 }
 
-/** The band of the built lines: the continuous span around f0 with |Gamma| <= limit. */
-function exactBand(
-  fromSource: readonly number[],
-  load: number,
-  gammaMax: number,
-): { readonly bandwidth: number | null; readonly centre: number } {
-  const g = (x: number): number => cascadeGamma(fromSource, load, x);
-  const centre = g(1);
-  if (centre > gammaMax) return { bandwidth: 0, centre };
-  // The response is symmetric about f0; walk down from f0 to the first excursion.
-  const step = 1e-3;
-  let inside = 1;
-  for (let x = 1 - step; x > 0; x -= step) {
-    if (g(x) > gammaMax) {
-      let lo = x;
-      let hi = inside;
-      for (let i = 0; i < 50; i++) {
-        const mid = (lo + hi) / 2;
-        if (g(mid) > gammaMax) lo = mid;
-        else hi = mid;
-      }
-      return { bandwidth: 2 * (1 - hi), centre };
-    }
-    inside = x;
+/**
+ * Exact synthesis of N lossless equal-length lines. With q = exp(-2j theta),
+ * write the input reflection as B(q)/A(q). For symmetric junction steps the
+ * numerator after removal of its linear phase is a real polynomial P(cos theta).
+ * Losslessness gives |A|^2 = 1 + P^2 and P(1) = sinh(log(ZL/Z0)/2).
+ *
+ * Choose P = D cos^N(theta) or epsilon T_N(s cos theta). The same cosine
+ * coefficients used by the textbook approximation now specify the numerator,
+ * not the junction reflections. Keep the existing Chebyshev centre convention
+ * |Gamma| = tanh(gammaMax) at even orders, just inside the specified limit.
+ */
+function waveSections(type: TransformerType, n: number, gamma0: number, gammaMax: number) {
+  const d = Math.sinh(Math.abs(gamma0));
+  const limit = gammaMax / Math.sqrt((1 - gammaMax) * (1 + gammaMax));
+  const ripple = Math.sinh(gammaMax);
+  const equalRipple = type === 'chebyshev' && d > limit;
+  const s = equalRipple ? Math.cosh(Math.acosh(d / ripple) / n) : 1;
+  const shape = equalRipple ? 'chebyshev' : 'binomial';
+  let b = reflections(shape, n, d, ripple).gammas;
+
+  // Factor 1 + P^2. Each root x of P(x) = ±j in the upper half-plane
+  // gives one denominator factor (1 - r q) with |r| < 1. Pair conjugates
+  // for real coefficients. Only the first quadrant and imaginary axis remain.
+  const u = Math.asinh(1 / ripple) / n;
+  const radius = d ** (-1 / n);
+  const major = equalRipple ? Math.cosh(u) / s : radius;
+  const minor = equalRipple ? Math.sinh(u) / s : radius;
+  let a = [1];
+  for (let k = 0; k < Math.ceil(n / 2); k++) {
+    const angle = ((k + 0.5) * Math.PI) / n;
+    const axis = 2 * k + 1 === n;
+    const x = complex(axis ? 0 : Math.cos(angle) * major, Math.sin(angle) * minor);
+    const root = cadd(x, csqrt(csub(cmul(x, x), complex(1))));
+    const r = cinv(cmul(root, root));
+    const factor = axis ? [1, -r.re] : [1, -2 * r.re, r.re ** 2 + r.im ** 2];
+    const next = new Array<number>(a.length + factor.length - 1).fill(0);
+    for (const [i, v] of a.entries())
+      for (const [j, w] of factor.entries()) next[i + j] = next[i + j]! + v * w;
+    a = next;
   }
-  return { bandwidth: null, centre };
+  // Normalize at q = -1 (centre) to avoid subtracting large terms at DC.
+  const centre = equalRipple && n % 2 === 0 ? ripple : 0;
+  const scale = Math.hypot(1, centre) / a.reduceRight((acc, v) => v - acc, 0);
+  a = a.map((v) => v * scale);
+
+  // Strip the first junction rho = B(0)/A(0). The remaining reflection is
+  // (B - rho A) / (q (A - rho B)). Symmetry fixes the other half exactly.
+  const normalized = new Array<number>(n).fill(Math.exp(gamma0));
+  let logZ = 0;
+  for (let k = 0; k < Math.floor(n / 2); k++) {
+    const rho = b[0]! / a[0]!;
+    if (!(rho > 0 && rho < 1)) throw new RangeError('Cannot resolve the transformer impedances.');
+    logZ += Math.sign(gamma0) * 2 * Math.atanh(rho);
+    normalized[k] = Math.exp(logZ);
+    normalized[n - 1 - k] = Math.exp(2 * gamma0 - logZ);
+    if (k + 1 === Math.floor(n / 2)) break;
+    const next = a.slice(0, -1).map((v, i) => v - rho * b[i]!);
+    b = b.slice(1).map((v, i) => v - rho * a[i + 1]!);
+    a = next;
+  }
+
+  // The first crossing lies outside the last ripple peak. Solving for
+  // cos(theta) also resolves an edge arbitrarily close to DC.
+  const edge = equalRipple ? Math.cosh(Math.acosh(limit / ripple) / n) / s : (limit / d) ** (1 / n);
+  const bandwidth = d <= limit ? null : (4 / Math.PI) * Math.asin(Math.min(1, edge));
+  return { normalized, bandwidth };
 }
 
 /**
@@ -248,35 +272,30 @@ export function multisectionTransformer(
   for (let i = 0; i <= 400; i++) {
     peakGamma = Math.max(peakGamma, cascadeGamma(plain.normalized, load, 1 - (half * i) / 400));
   }
-  // Past about 2:1 the textbook Chebyshev ripples above the limit and its band splits. Synthesize
-  // at a lower ripple level instead, the one whose built lines stay under the limit the widest.
-  let designGamma = gammaMax;
-  let normalized = plain.normalized;
-  let exact = exactBand(normalized, load, gammaMax);
-  if (options.type === 'chebyshev' && peakGamma > gammaMax * (1 + 1e-3)) {
-    const width = (b: number | null): number => (b === null ? 2 : b);
-    for (let i = 1; i <= 80; i++) {
-      const g = gammaMax * 0.01 ** (i / 80);
-      const trial = synthesize('chebyshev', sections, gamma0, g).normalized;
-      const band = exactBand(trial, load, gammaMax);
-      if (width(band.bandwidth) > width(exact.bandwidth) + 1e-9) {
-        designGamma = g;
-        normalized = trial;
-        exact = band;
-      }
-    }
-  }
+  const { normalized, bandwidth } =
+    gamma0 === 0
+      ? { normalized: plain.normalized, bandwidth: null }
+      : waveSections(options.type, sections, gamma0, gammaMax);
+  const centreGamma = cascadeGamma(normalized, load, 1);
   const impedances = normalized.map((r) => r * z0).reverse();
+  if (
+    !impedances.every((v) => Number.isFinite(v) && v > 0) ||
+    !(centreGamma <= gammaMax) ||
+    (bandwidth !== null &&
+      !(Math.abs(cascadeGamma(normalized, load, 1 - bandwidth / 2) - gammaMax) <= 1e-9))
+  ) {
+    throw new RangeError('Cannot resolve the transformer band at this impedance step.');
+  }
   return {
     type: options.type,
     sections,
     impedances,
     gammaMax,
-    designGamma,
-    bandwidth: exact.bandwidth,
+    designGamma: gammaMax,
+    bandwidth,
     theoryBandwidth,
     peakGamma,
-    centreGamma: exact.centre,
+    centreGamma,
     elements: impedances.map((zc) => ({
       kind: 'line',
       z0: zc,

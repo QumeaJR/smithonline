@@ -90,6 +90,42 @@ describe('multisectionTransformer', () => {
     }
   });
 
+  it.each(['chebyshev', 'binomial'] as const)(
+    'the actual %s lines realize the entire lossless response at extreme steps',
+    (type) => {
+      // D = |ZL - Z0| / (2 sqrt(Z0 ZL)). Compare the ABCD cascade with the
+      // target insertion-loss polynomial, independently of the synthesis.
+      for (const load of [0.5, 5000])
+        for (const limit of [0.001, 0.01]) {
+          const d = Math.abs(load - 50) / (2 * Math.sqrt(load * 50));
+          const epsilon = Math.sinh(limit);
+          for (let n = 1; n <= 6; n++) {
+            const t = multisectionTransformer(50, load, n, { type, frequency: F, gammaMax: limit });
+            const edge = 1 - t.bandwidth! / 2;
+            const scale = Math.cosh(Math.acosh(d / epsilon) / n);
+            for (const k of [-1, 1]) {
+              const at = (fraction: number) =>
+                gammaMag(t.elements, load, 50, F * (1 + k * fraction));
+              expect(at(1 - edge)).toBeCloseTo(limit, 11);
+              expect(at(1 - edge + 1e-6)).toBeGreaterThan(limit);
+            }
+            for (let j = 0; j <= 80; j++) {
+              const x = j / 80;
+              const c = Math.cos((Math.PI * x) / 2);
+              let a = 1,
+                b = scale * c;
+              for (let i = 2; i <= n; i++) [a, b] = [b, 2 * scale * c * b - a];
+              const p = type === 'binomial' ? d * c ** n : epsilon * b;
+              expect(gammaMag(t.elements, load, 50, F * x)).toBeCloseTo(
+                Math.abs(p) / Math.hypot(1, p),
+                11,
+              );
+            }
+          }
+        }
+    },
+  );
+
   it('for a large step the exact band is narrower than the theory one, and the peak says why', () => {
     const t = multisectionTransformer(50, 5, 6, {
       type: 'chebyshev',
@@ -100,7 +136,7 @@ describe('multisectionTransformer', () => {
     expect(t.bandwidth as number).toBeLessThan(t.theoryBandwidth as number);
   });
 
-  it('for a 10:1 step the Chebyshev sections are synthesized lower, so the band widens with N and holds', () => {
+  it('for a 10:1 step the Chebyshev band widens with N and holds', () => {
     let previous = 0;
     for (let n = 1; n <= 6; n++) {
       const t = multisectionTransformer(50, 5, n, {

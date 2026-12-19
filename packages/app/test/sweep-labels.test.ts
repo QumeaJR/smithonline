@@ -208,7 +208,7 @@ function ringDesign(
 const ramp = (count: number): number[] =>
   Array.from({ length: count }, (_, i) => 1e9 + (i * 1e9) / Math.max(1, count - 1));
 
-const drawn = (d: Design, anchor: number | null | undefined): string =>
+const drawn = (d: Design, anchor: number | null | undefined, sweepKind = 'datapoints'): string =>
   renderToStaticMarkup(
     createElement(SmithChart, {
       result: evaluateLadder(ladderOf(d)),
@@ -216,7 +216,7 @@ const drawn = (d: Design, anchor: number | null | undefined): string =>
       options: { zGrid: true, yGrid: false, density: 'normal', labels: true },
       selected: null,
       sweep: designSweep(d),
-      sweepKind: 'datapoints',
+      sweepKind,
       realized: null,
       realizedSweep: null,
       target: complex(d.z0, 0),
@@ -240,6 +240,30 @@ const drawn = (d: Design, anchor: number | null | undefined): string =>
 
 const spLabels = (svg: string): string[] => [...svg.matchAll(/>SP(\d+)</g)].map((m) => `SP${m[1]}`);
 const markers = (svg: string): number => (svg.match(/class="sweep-end"/g) ?? []).length;
+
+describe('Frequency sweep labels', () => {
+  it.each([50, 5000, 0.5])('keeps both frequencies legible on a constant %s ohm load', (r) => {
+    const base = emptyDesign();
+    const svg = drawn(
+      {
+        ...base,
+        load: complex(r),
+        sweep: { ...base.sweep, enabled: true, start: 0.95e9, stop: 1.05e9, points: 41 },
+      },
+      null,
+      'frequency',
+    );
+    const labels = [
+      ...svg.matchAll(
+        /<text x="([^"]+)" y="([^"]+)" text-anchor="(start|end)"[^>]*>(950 MHz|1.05 GHz)<\/text>/g,
+      ),
+    ];
+    expect(labels.map((l) => l[4])).toEqual(['950 MHz', '1.05 GHz']);
+    expect(Math.abs(Number(labels[0]![2]) - Number(labels[1]![2]))).toBeGreaterThan(0.045);
+    expect(labels.map((l) => l[3])).toEqual(Array(2).fill(r < 1 ? 'start' : 'end'));
+    expect(markers(svg)).toBe(2);
+  });
+});
 
 describe('SP labels on the chart', () => {
   it('a 61 point sweep keeps 61 markers and at most 12 labels, with SP1, SP61 and the anchor', () => {

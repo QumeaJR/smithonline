@@ -216,9 +216,8 @@ describe('qa r2: usableBandwidth', () => {
     expect(calls).toBe(1 + 2 * 1e5);
   });
 
-  it('min equal to max (both between centre and ends) falls back on the side that encloses nothing', () => {
-    const b = usableBandwidth(() => 1, 1e9, 2, { min: 2e9, max: 2e9 })!;
-    expect(b.low).toBe(1e9 / 8);
-    expect(b.high).toBe(2e9);
+  it('a zero-width search range cannot establish a bandwidth', () => {
+    for (const min of [1e9, 2e9])
+      expect(usableBandwidth(() => 1, 1e9, 2, { min, max: min })).toBeNull();
   });
 });

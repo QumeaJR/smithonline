@@ -49,12 +49,5 @@ export function ladderBandwidth(
   const info = measuredLoadInfo(load);
   if (!info) return usableBandwidth(vswrAt, ladder.frequency, limit, { checkpoints });
   const [lo, hi] = info.band;
-  // The design frequency outside the data: no band can be read from it.
-  if (!(ladder.frequency >= lo && ladder.frequency <= hi)) return null;
-  // A centre on the edge of the range: a hair inside it, so the search has room on that side.
-  return usableBandwidth(vswrAt, ladder.frequency, limit, {
-    checkpoints,
-    min: Math.min(lo, ladder.frequency * (1 - 1e-12)),
-    max: Math.max(hi, ladder.frequency * (1 + 1e-12)),
-  });
+  return usableBandwidth(vswrAt, ladder.frequency, limit, { checkpoints, min: lo, max: hi });
 }

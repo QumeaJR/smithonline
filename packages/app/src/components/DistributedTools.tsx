@@ -18,7 +18,7 @@ import {
 import { useMemo, useState } from 'react';
 import { appendDistributed, atDesignFrequency, type Distributed } from '../lib/distributed';
 import { elementName } from '../lib/elements';
-import { fmtComplex, fmtFrequency, fmtNum } from '../lib/format';
+import { fmtComplex, fmtFrequency, fmtNum, fmtSig } from '../lib/format';
 import { useCoarsePointer } from '../lib/pointer';
 import { pointerHints } from '../lib/tips';
 import { useDesignStore } from '../store/useDesignStore';
@@ -103,7 +103,7 @@ function landing(elements: readonly Distributed[], zin: Complex, f: number): Com
 function bandLabel(t: TransformerDesign): string {
   if (t.bandwidth === null) return 'whole band';
   if (t.bandwidth === 0) return `|Γ| ${fmtNum(t.centreGamma, 3)} at f0`;
-  return `BW ${fmtNum(t.bandwidth * 100, 0)} %`;
+  return `BW ${fmtSig(t.bandwidth * 100)} %`;
 }
 
 function typeName(type: TransformerType): string {
@@ -153,10 +153,6 @@ export function TransformerTool({ zin, target, onPreview, onClose }: ToolProps) 
       }),
     [designs, zin, design.frequency],
   );
-  // The small-reflection theory is first order: past about 2:1 the built lines ripple higher.
-  const worst = designs.reduce((m, t) => Math.max(m, t.peakGamma), 0);
-  const theoryOff = worst > 1.1 * gammaMax;
-  const lowered = designs.filter((t) => t.designGamma < gammaMax * 0.999);
   const centreRipple = designs.reduce((m, t) => Math.max(m, t.centreGamma), 0);
   const labels = rows.map(
     ({ design: t }) => `N = ${t.sections}, ${bandLabel(t)}${reactive ? ' (R only)' : ''}`,
@@ -225,7 +221,7 @@ export function TransformerTool({ zin, target, onPreview, onClose }: ToolProps) 
       </div>
       <div className="dropdown-note">
         {usable
-          ? `Quarter-wave sections at ${fmtFrequency(f0)} from ${fmtNum(zl, 2)} Ω (Zin) to ${fmtNum(zs, 2)} Ω (the target), by the small-reflection theory. The bandwidth is where |Γ| stays under ${fmtNum(gammaMax, 3)} (VSWR ${fmtNum((1 + gammaMax) / (1 - gammaMax), 3)}${type === 'chebyshev' ? `, ripple ${fmtNum(rippleDbFromGamma(gammaMax), 3)} dB` : ''}).`
+          ? `Lossless quarter-wave sections at ${fmtFrequency(f0)} from ${fmtNum(zl, 2)} Ω (Zin) to ${fmtNum(zs, 2)} Ω (target). BW is the span around f0 as a percentage of f0 where |Γ| ≤ ${fmtSig(gammaMax)} (VSWR ≤ ${fmtSig((1 + gammaMax) / (1 - gammaMax))}).`
           : 'Zin and the target need a resistance above zero.'}
         {usable && !onTarget && Math.abs(zl - zs) / (zl + zs) <= gammaMax && (
           <>
@@ -235,21 +231,11 @@ export function TransformerTool({ zin, target, onPreview, onClose }: ToolProps) 
             ), so no transformer is needed; one only lowers |Γ| further near f0.
           </>
         )}
-        {theoryOff && (
-          <>
-            {' '}
-            For a {fmtNum(Math.max(zl / zs, zs / zl), 1)}:1 step the theory is only approximate (the
-            textbook design reaches |Γ| {fmtNum(worst, 3)} inside its band), so the bandwidths
-            listed are those of the built lines.
-            {lowered.length > 0 &&
-              ` For N = ${lowered.map((t) => t.sections).join(', ')} the sections are synthesized for a lower ripple (down to |Γ| ${fmtNum(Math.min(...lowered.map((t) => t.designGamma)), 3)}) so the built lines stay under the limit across the band.`}
-          </>
-        )}
         {centreRipple > 1e-9 && (
           <>
             {' '}
-            An even number of Chebyshev sections ripples at f0: |Γ| there is{' '}
-            {fmtNum(centreRipple, 3)}, not 0.
+            With an even number of Chebyshev sections the ripple peaks at f0 (|Γ|{' '}
+            {fmtSig(centreRipple)}, {fmtSig(rippleDbFromGamma(centreRipple))} dB mismatch loss).
           </>
         )}
         {f0 !== design.frequency && rows.length > 0 && (
