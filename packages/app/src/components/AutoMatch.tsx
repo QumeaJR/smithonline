@@ -34,6 +34,7 @@ import { SolutionList } from './SolutionList';
 import { useCoarsePointer } from '../lib/pointer';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
+import { TargetReference } from './TargetReference';
 import { Field } from './ui/Field';
 import { IconChevronDown } from './ui/icons';
 import { Segmented } from './ui/Segmented';
@@ -148,6 +149,7 @@ export function AutoMatch({ zin, elements, onPreview, onClose }: AutoMatchProps)
           value={target.re}
           unit="Ω"
           min={1e-6}
+          commitUnchanged={design.target === null}
           onCommit={(re) => setTarget(complex(re, target.im))}
           ariaLabel="Auto match target resistance"
         />
@@ -155,17 +157,11 @@ export function AutoMatch({ zin, elements, onPreview, onClose }: AutoMatchProps)
           label="X"
           value={target.im}
           unit="Ω"
+          commitUnchanged={design.target === null}
           onCommit={(im) => setTarget(complex(target.re, im))}
           ariaLabel="Auto match target reactance"
         />
-        <Button
-          size="sm"
-          pressed={design.target === null}
-          onClick={() => setTarget(null)}
-          title="Match to the reference impedance, the centre of the chart"
-        >
-          = Z0
-        </Button>
+        <TargetReference />
       </div>
       {coarse ? (
         <MethodChooser mode={mode} onChoose={choose} />

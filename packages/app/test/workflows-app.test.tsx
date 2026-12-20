@@ -4,7 +4,7 @@
  * every step's prepare brings its anchor up or the fallback text shows; a
  * workflow survives a tool opening (a lesson does not); Escape ends it and
  * one Undo then brings back the design from before; the BOM entry is listed
- * but disabled with its reason while Realize is off; the Learn menu holds
+ * but disabled with its reason on an empty ladder; the Learn menu holds
  * the workflows, lessons, sample files and examples; the phone's More is
  * regrouped.
  */
@@ -169,6 +169,11 @@ describe('a workflow lives through the tools and ends on Escape', () => {
     act(() => D().setPackage(0, '0402'));
     act(() => D().setFrequency(1.05e9));
     expect(T().tour).not.toBeNull();
+    // Build now opens on step one. Escape dismisses a tool before the workflow.
+    expect(useShell.getState().tool).toBe('build');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(useShell.getState().tool).toBeNull();
+    expect(T().tour?.id).toBe('buildable');
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(T().tour).toBeNull();
     expect(D().message).toMatch(/Undo brings back the design from before it/);
@@ -185,13 +190,14 @@ describe('a workflow lives through the tools and ends on Escape', () => {
 
   it('a predicate moves the step on by itself, 400 ms later', async () => {
     await renderApp();
-    act(() => T().startWorkflow('buildable'));
+    act(() => T().startWorkflow('buildable', { at: 'realize' }));
+    const before = T().step;
     expect(workflowSteps(T().tour as never)[T().step]?.id).toBe('realize');
     act(() => D().setRealize({ enabled: true }));
     await act(async () => {
       await new Promise((r) => setTimeout(r, 450));
     });
-    expect(T().step).toBe(1);
+    expect(T().step).toBe(before + 1);
   });
 
   it('Done on the last step stores it as completed; Learn shows the check', async () => {
@@ -222,12 +228,12 @@ describe('a workflow lives through the tools and ends on Escape', () => {
 });
 
 describe('the File and Learn menus', () => {
-  it('the BOM entry is listed while Realize is off, disabled with its reason', async () => {
+  it('the BOM entry explains how to start when the ladder is empty', async () => {
     await renderApp();
     fireEvent.click(screen.getByRole('button', { name: /^File/ }));
     const bom = screen.getByRole('menuitem', { name: /Bill of materials/ });
     expect((bom as HTMLButtonElement).disabled).toBe(true);
-    expect(bom.getAttribute('title')).toBe('Turn Realize on to list standard values');
+    expect(bom.getAttribute('title')).toBe('Add a part to the network first');
   });
 
   it('the export is grouped: for a simulator, for the build, compare in the app, images and data', async () => {

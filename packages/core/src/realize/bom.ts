@@ -31,7 +31,7 @@ export interface BomRow {
   readonly effective?: number;
   /** SI unit symbol for ideal and realized; empty for a ratio or wavelengths text. */
   readonly unit: string;
-  /** Series name, "stock", "library", "exact", or "no library part" when the library had no candidate. */
+  /** Series name, "stock", "library", "exact", "no stock value" or "no library part". */
   readonly source: string;
   /** Percent, null when the part was not snapped. */
   readonly deviationPercent: number | null;
@@ -166,7 +166,7 @@ export function bomRows(
         realized: chosen ? (partCatalogueValue(chosen) ?? NaN) : p.realized,
         ...(chosen ? { effective: p.realized } : {}),
         unit: PART_UNIT[p.part],
-        source: re.noLibraryPart ? 'no library part' : p.source,
+        source: re.noLibraryPart ? 'no library part' : p.noStockValue ? 'no stock value' : p.source,
         deviationPercent: p.source === 'exact' ? null : p.deviation * 100,
         detuningPercent: re.detuning !== undefined ? re.detuning * 100 : null,
         locked: re.locked,

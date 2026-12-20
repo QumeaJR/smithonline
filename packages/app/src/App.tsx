@@ -37,7 +37,7 @@ import { MonteCarloPanel } from './components/MonteCarloPanel';
 import { ModeBanner } from './components/ModeBanner';
 import { RealizeControls } from './components/RealizeControls';
 import { BuildPanel } from './components/BuildPanel';
-import { StartGuide } from './components/StartGuide';
+import { DemoActions, StartGuide } from './components/StartGuide';
 import { isHelpKey, isTextEditing } from './lib/helpKey';
 import { appShortcut, fileShortcuts } from './lib/shortcuts';
 import { pointerHints, TIPS } from './lib/tips';
@@ -1472,6 +1472,7 @@ export function App() {
   const guide = <StartGuide onAutoMatch={() => openTool('match')} />;
   const network = (
     <>
+      {view === 'chart' && !touring && !imported && !tool && !armed && <DemoActions />}
       {phone && guide}
       {!phone && <h2>Add element</h2>}
       <Palette
@@ -1517,7 +1518,7 @@ export function App() {
     ) : id === 'montecarlo' ? (
       <MonteCarloPanel />
     ) : (
-      <BuildPanel />
+      <BuildPanel realization={realization} />
     );
   // The open tool, and tools closed while their job runs: each keeps its place (keyed by its
   // id), so showing a busy tool again finds its panel as it was.

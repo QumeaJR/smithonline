@@ -190,7 +190,7 @@ function start(): void {
     } catch {
       design = null;
     }
-    if (design) store.init(design, { fresh: false });
+    if (design) store.init(design, { fresh: false, demo: true });
     else store.init(newDesignFromDefaults(), { fresh: true });
     startEntry = design ? 'example' : 'new';
   }

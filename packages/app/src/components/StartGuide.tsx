@@ -1,11 +1,12 @@
 import { useEffect } from 'react';
 import { track } from '../lib/analytics/track';
+import { fmtComplex, fmtFrequency, fmtSig } from '../lib/format';
 import { layoutForWidth } from '../lib/layout';
 import { isMatched, startSteps } from '../lib/startGuide';
 import { focusQuietly } from '../lib/overlay';
 import { useCoarsePointer } from '../lib/pointer';
 import { pointerHints } from '../lib/tips';
-import { useDesignStore } from '../store/useDesignStore';
+import { showingDemo, useDesignStore } from '../store/useDesignStore';
 import { useShell } from '../store/useShell';
 import { useStartGuideVisible } from './useStartGuideVisible';
 import { Button, IconButton } from './ui/Button';
@@ -15,7 +16,6 @@ import { openSample } from '../lib/samples';
 import { hasMeasuredLoad } from '../lib/measuredLoad';
 import { tourUi } from '../lib/tourUi';
 import { designVswrLimit, toleranceSettings } from '../lib/tolerance';
-import { useTourStore } from '../store/useTourStore';
 import { LEARN_WORKFLOWS } from './Header';
 
 /**
@@ -52,6 +52,43 @@ function focusToolPanel(): void {
     block: layoutForWidth(window.innerWidth) === 'phone' ? 'center' : 'nearest',
   });
   focusQuietly(el);
+}
+
+/** Offer the two File actions in place, leaving the example editable and the chart clear. */
+export function DemoActions() {
+  const demo = useDesignStore(showingDemo);
+  if (!demo) return null;
+  return (
+    <section className="demo-actions" aria-label="Example design">
+      <strong>Demo</strong>
+      <Button
+        size="sm"
+        variant="primary"
+        onClick={() => {
+          useDesignStore.getState().newDesign();
+          requestAnimationFrame(() => {
+            // On touch, keep the keyboard down until a field is tapped.
+            if (layoutForWidth(window.innerWidth) === 'phone') {
+              focusQuietly(
+                document.querySelector<HTMLElement>(
+                  '.start-guide button[aria-label="Go to the load fields"], .card.load select',
+                ),
+              );
+            } else focusCard('.card.load');
+          });
+        }}
+      >
+        New design
+      </Button>
+      <Button
+        size="sm"
+        onClick={() => fileShortcuts.current?.open()}
+        title="Open a design or measured data, including S1P and S2P"
+      >
+        Open file…
+      </Button>
+    </section>
+  );
 }
 
 export interface StartGuideProps {
@@ -121,8 +158,11 @@ export function StartGuide({ onAutoMatch }: StartGuideProps) {
           <span className="guide-done" role="status">
             <span aria-hidden="true">✓</span> Matched.
           </span>
-          <span className="muted small">Next:</span>
           {closeButton}
+        </div>
+        <div className="small muted">
+          VSWR below {fmtSig(vswrLimit)} at {fmtFrequency(design.frequency)} towards{' '}
+          {design.target ? `${fmtComplex(design.target)} Ω` : 'Z0'}.
         </div>
         <div className="row guide-next">
           {measured ? (
@@ -151,10 +191,10 @@ export function StartGuide({ onAutoMatch }: StartGuideProps) {
           )}
           <Button
             size="sm"
-            onClick={() => useTourStore.getState().startWorkflow('buildable', { keep: true })}
-            title="Start the workflow: realize, packages, the board, the BOM and the report"
+            onClick={() => tourUi.openBuild('realization')}
+            title="Preview parts, check VSWR and export the bill of materials"
           >
-            Make it buildable
+            Build &amp; BOM
           </Button>
           <Button
             size="sm"
@@ -173,25 +213,30 @@ export function StartGuide({ onAutoMatch }: StartGuideProps) {
       key: 'load',
       done: done.load,
       title: 'Set the load',
-      text: 'Type DP1 in the load card below, or open a measured file.',
+      text: 'Enter R and X in the load card or open a measurement.',
       action: 'Load',
       label: 'Go to the load fields',
       run: () => focusCard('.card.load'),
     },
     {
       key: 'target',
-      done: done.target,
-      title: 'Set the target',
-      text: 'Z0 is the default; type another R and X in the target card.',
-      action: 'Target',
+      // The default target is already usable. Keep it linked when the user skips editing.
+      done: done.load || done.target,
+      title: design.target
+        ? `Target ${fmtComplex(design.target)} Ω`
+        : `Target Z0 (${fmtSig(design.z0)} Ω)`,
+      text: '',
+      action: 'Edit',
       label: 'Go to the target card',
       run: () => focusCard('.card.target'),
     },
     {
       key: 'match',
-      done: done.match,
+      done: complete,
       title: 'Match',
-      text: hints.startMatch,
+      text: done.match
+        ? `Adjust the parts for VSWR below ${fmtSig(vswrLimit)} towards the target at ${fmtFrequency(design.frequency)}.`
+        : hints.startMatch,
       action: 'Auto match',
       label: 'Open Auto match',
       run: () => {
@@ -245,7 +290,12 @@ export function StartGuide({ onAutoMatch }: StartGuideProps) {
                 </span>
               )}
             </span>
-            <Button size="sm" onClick={s.run} aria-label={s.label}>
+            <Button
+              size="sm"
+              variant={i === open && s.key === 'match' ? 'primary' : 'secondary'}
+              onClick={s.run}
+              aria-label={s.label}
+            >
               {s.action}
             </Button>
           </li>

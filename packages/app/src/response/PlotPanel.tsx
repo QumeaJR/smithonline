@@ -36,7 +36,7 @@ export interface PlotPanelProps {
    * zoom chip with Reset while it is zoomed. The Response plots share one chip in the toolbar.
    */
   readonly ownZoom?: boolean;
-  /** The title in an export, with the unit of the y axis ("Gain and return loss, dB"). */
+  /** The title in an export, with the unit of the y axis ("Transmission and reflection, dB"). */
   readonly exportTitle?: string | undefined;
 }
 

@@ -90,7 +90,14 @@ export function realizeDesign(
   design: Design,
   elements: readonly DesignElement[],
 ): Realization | null {
-  if (!design.realize.enabled) return null;
+  return design.realize.enabled ? previewRealization(design, elements) : null;
+}
+
+/** Evaluate the same candidate without enabling Realize or changing the design. */
+export function previewRealization(
+  design: Design,
+  elements: readonly DesignElement[],
+): Realization {
   return realizeLadder(designLadder(design, elements), realizeOptions(design, elements));
 }
 
@@ -300,6 +307,7 @@ export function realizedText(re: RealizedElement, sourceLabel: string): string {
   if (re.parts.length === 0) return 'exact';
   const parts = re.parts.map((p) => {
     const value = formatEngineering(p.realized, { unit: PART_UNIT[p.part] });
+    if (p.noStockValue) return `${value} (no stock value)`;
     if (p.source === 'exact') return `${value} exact`;
     const pct = p.deviation * 100;
     const sign = pct > 0 ? '+' : '';

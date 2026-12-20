@@ -3,7 +3,7 @@
  * The start guide once all three steps are done (docs/09 section 2, which
  * replaced the iPhone pass's two-second close): it no longer closes itself
  * but folds to one row with the next steps, "Matched. Next: Check tolerance,
- * Make it buildable, More". With a measured load the first button is
+ * Build & BOM, More". With a measured load the first button is
  * Optimize over the band. A step that unticks (Undo) unfolds it again, and
  * the close button still hides it for good in this browser.
  */
@@ -70,7 +70,7 @@ describe('the start guide folds to its next steps when done', () => {
     expect(useShell.getState().guideClosed).toBe(false);
     expect(readGuideClosed()).toBe(false);
     expect(screen.getByRole('button', { name: 'Check tolerance' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Make it buildable' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Build & BOM' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'More…' })).toBeTruthy();
     // Folded: the three steps are gone.
     expect(document.querySelector('.start-steps')).toBeNull();
@@ -84,13 +84,14 @@ describe('the start guide folds to its next steps when done', () => {
     expect(useShell.getState().tool).toBe('montecarlo');
   });
 
-  it('Make it buildable starts that workflow on the design on show', () => {
+  it('Build & BOM opens Build on the current design without starting a tour', () => {
     render(<StartGuide onAutoMatch={() => undefined} />);
     twoSteps();
     addPart();
     const before = store().design;
-    fireEvent.click(screen.getByRole('button', { name: 'Make it buildable' }));
-    expect(useTourStore.getState().tour?.id).toBe('buildable');
+    fireEvent.click(screen.getByRole('button', { name: 'Build & BOM' }));
+    expect(useShell.getState().tool).toBe('build');
+    expect(useTourStore.getState().tour).toBeNull();
     // The user's own matched design stays.
     expect(store().design.elements).toEqual(before.elements);
   });

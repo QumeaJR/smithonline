@@ -584,13 +584,34 @@ const buildable: Workflow = {
   next: 'verify',
   steps: [
     {
+      id: 'build-open',
+      title: 'Preview the parts',
+      anchor: 'header.build',
+      place: 'tool',
+      prepare: (ui) => ui.openBuild('realization'),
+      text: 'Build compares your design with the selected parts at the design frequency. The table runs from load to source.',
+      advance: 'next',
+    },
+    {
+      id: 'series',
+      title: 'Choose the series',
+      anchor: 'build.realization.series',
+      place: 'tool',
+      where: 'Build',
+      prepare: (ui) => ui.openBuild('realization'),
+      text: 'Choose a standard series, My stock for a pasted list or Part library for measured parts. Compare VSWR before applying.',
+      advance: 'next',
+    },
+    {
       id: 'realize',
-      title: 'Turn Realize on',
-      anchor: 'network.realize',
-      place: 'network',
-      text: 'Realize snaps each value to a series you can buy. The dashed locus is the realized network.',
+      title: 'Apply the selected values',
+      anchor: 'build.apply',
+      place: 'tool',
+      where: 'Build',
+      prepare: (ui) => ui.openBuild('realization'),
+      text: 'Apply to network turns on Realize and shows the selected parts as a dashed curve. Your original values stay editable.',
       doIt: {
-        label: 'Turn Realize on',
+        label: 'Apply selected values',
         run: () => {
           const store = useDesignStore.getState();
           store.setRealize({ enabled: true });
@@ -598,28 +619,6 @@ const buildable: Workflow = {
         },
       },
       advance: (s) => s.design.realize.enabled,
-    },
-    {
-      id: 'series',
-      title: 'Choose the series',
-      anchor: 'network.series',
-      place: 'network',
-      where: 'Realize',
-      text: 'E24 is 5 % parts. My stock takes a pasted list; Part library takes measured part files (see the parts workflow).',
-      prepare: () => {
-        const store = useDesignStore.getState();
-        if (!store.design.realize.enabled) store.setRealize({ enabled: true });
-      },
-      advance: 'next',
-    },
-    {
-      id: 'build-open',
-      title: 'Open Build',
-      anchor: 'header.build',
-      place: 'tool',
-      prepare: (ui) => ui.openBuild(),
-      text: 'Build is how this network will be made: values, losses, packages and the board. It is saved with the design.',
-      advance: 'next',
     },
     {
       id: 'package',
@@ -708,15 +707,17 @@ const buildable: Workflow = {
     {
       id: 'bom',
       title: 'Bill of materials',
-      anchor: 'file.export.bom',
-      place: 'menu',
-      where: 'the File menu',
+      anchor: 'build.bom',
+      place: 'tool',
+      where: 'Build',
       prepare: (ui) => {
         ui.setView('chart');
-        ui.openMenu('file', 'export');
+        ui.openBuild('realization');
       },
-      text: 'The BOM lists ideal and realized values, packages and the layout assumptions.',
-      doIt: { label: 'Open the File menu', run: (ui) => ui.openMenu('file', 'export') },
+      text: (d) =>
+        d.realize.enabled
+          ? 'Export BOM (CSV) includes values, packages and layout assumptions.'
+          : 'Turn on Apply to network in Build, then choose Export BOM (CSV).',
       advance: (s) => s.since('export-bom') > 0,
     },
     {
@@ -1187,12 +1188,17 @@ const realParts: Workflow = {
     {
       id: 'bom',
       title: 'Part numbers in the BOM',
-      anchor: 'file.export.bom',
-      place: 'menu',
-      where: 'the File menu',
-      prepare: (ui) => ui.openMenu('file', 'export'),
-      text: 'The BOM lists manufacturer part numbers.',
-      doIt: { label: 'Open the File menu', run: (ui) => ui.openMenu('file', 'export') },
+      anchor: 'build.bom',
+      place: 'tool',
+      where: 'Build',
+      prepare: (ui) => {
+        ui.setView('chart');
+        ui.openBuild('realization');
+      },
+      text: (d) =>
+        d.realize.enabled
+          ? 'Export BOM (CSV) includes manufacturer part numbers and effective values at the design frequency.'
+          : 'Turn on Apply to network in Build, then choose Export BOM (CSV).',
       advance: (s) => s.since('export-bom') > 0,
     },
     {

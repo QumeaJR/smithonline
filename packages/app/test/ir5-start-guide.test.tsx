@@ -85,7 +85,10 @@ describe('StartGuide', () => {
     expect(step('load').className).not.toContain('done');
     act(() => useDesignStore.getState().setLoad(complex(20, -12)));
     expect(step('load').className).toContain('done');
-    expect(step('target').className).toContain('open');
+    expect(step('target').className).toContain('done');
+    expect(step('target').textContent).toContain('Target Z0 (50 Ω)');
+    expect(step('match').className).toContain('open');
+    expect(useDesignStore.getState().design.target).toBeNull();
     act(() => useDesignStore.getState().setTarget(complex(50, 10)));
     expect(step('target').className).toContain('done');
     expect(step('match').className).toContain('open');
@@ -94,6 +97,9 @@ describe('StartGuide', () => {
     );
     // A part that leaves Zin off the target: matched is not yet true, the steps stay.
     expect(screen.queryByText(/Matched/)).toBeNull();
+    expect(step('match').className).toContain('open');
+    expect(step('match').textContent).toContain('VSWR below');
+    expect(screen.getByText('2 of 3 done')).toBeTruthy();
     act(() => {
       const store = useDesignStore.getState();
       store.undo();
@@ -188,9 +194,68 @@ describe('start guide in the application', () => {
     render(<App />);
     await user.click(screen.getByRole('button', { name: 'Close the start guide' }));
     act(() => useHelp.getState().openHelp());
-    const dialog = screen.getByRole('dialog', { name: /Help/ });
+    const dialog = await screen.findByRole('dialog', { name: /Help/ });
     await user.click(within(dialog).getByRole('button', { name: 'Show the start guide' }));
     expect(screen.queryByRole('dialog', { name: /Help/ })).toBeNull();
     expect(screen.getByRole('region', { name: 'Start guide' })).toBeTruthy();
+  });
+});
+
+describe('starting from the demo', () => {
+  it.each([390, 1440])(
+    'offers New and Open only on the untouched startup design at %i px',
+    async (width) => {
+      vi.stubGlobal('innerWidth', width);
+      const { App } = await import('../src/App');
+      const store = useDesignStore.getState;
+      const example = { ...emptyDesign(), name: 'Example 5', frequency: 450e6 };
+      store().init(example, { fresh: false, demo: true });
+      const user = userEvent.setup();
+      render(<App />);
+      const demo = () => screen.queryByRole('region', { name: 'Example design' });
+      const open = vi
+        .spyOn(HTMLInputElement.prototype, 'click')
+        .mockImplementation(() => undefined);
+      try {
+        await user.click(within(demo()!).getByRole('button', { name: /Open file/ }));
+        expect(open).toHaveBeenCalledOnce();
+      } finally {
+        open.mockRestore();
+      }
+      expect(store().past).toHaveLength(0);
+      await user.click(within(demo()!).getByRole('button', { name: 'New design' }));
+      expect(demo()).toBeNull();
+      expect(screen.getByRole('region', { name: 'Start guide' })).toBeTruthy();
+      act(() => store().undo());
+      expect(store().design.frequency).toBe(450e6);
+      expect(demo()).toBeTruthy();
+      act(() => store().setLoad(complex(25, -10)));
+      expect(demo()).toBeNull();
+      act(() => store().init(example, { fresh: false }));
+      expect(demo()).toBeNull();
+    },
+  );
+
+  it('distinguishes following Z0 from a fixed target with the same value in both panels', async () => {
+    vi.stubGlobal('innerWidth', 1440);
+    const { App } = await import('../src/App');
+    const store = useDesignStore.getState;
+    const user = userEvent.setup();
+    render(<App />);
+    act(() => store().setLoad(complex(25, -10)));
+    await user.click(screen.getByRole('button', { name: 'Open Auto match' }));
+    const controls = () => screen.getAllByRole('button', { name: 'Follow Z0' });
+    expect(controls().map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'true']);
+    await user.click(controls()[0]!);
+    act(() => store().setZ0(75));
+    expect(targetOf(store().design)).toEqual(complex(50, 0));
+    expect(controls().map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'false']);
+    await user.click(controls()[1]!);
+    expect(store().design.target).toBeNull();
+    expect(targetOf(store().design)).toEqual(complex(75, 0));
+    act(() => store().setZ0(60));
+    expect(targetOf(store().design)).toEqual(complex(60, 0));
+    act(() => store().setTarget(complex(35, 10)));
+    expect(controls().map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'false']);
   });
 });

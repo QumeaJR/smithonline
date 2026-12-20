@@ -1,5 +1,6 @@
 import { standingWords, useProjectStanding } from '../store/projectStanding';
 import { useProjects } from '../store/useProjects';
+import { showingDemo, useDesignStore } from '../store/useDesignStore';
 import { Button } from './ui/Button';
 
 /**
@@ -10,8 +11,12 @@ import { Button } from './ui/Button';
 export function ProjectChip({ compact = false }: { readonly compact?: boolean }) {
   const { ready, standing, name, tabsOpen } = useProjectStanding();
   const full = useProjects((s) => s.problem === 'full');
+  const demo = useDesignStore(showingDemo);
   if (!ready) return null;
-  const { words, title } = standingWords(standing, name, full, tabsOpen);
+  const { words, title } =
+    demo && standing === 'unsaved'
+      ? { words: 'Demo', title: 'Example design. Open Projects to save a copy.' }
+      : standingWords(standing, name, full, tabsOpen);
   return (
     <Button
       size="sm"

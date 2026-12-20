@@ -26,7 +26,6 @@ const { useBoard } = await import('../src/store/useBoard');
 const { applyPreset, setBoardEnabled } = await import('../src/lib/buildActions');
 const { usePartLibrary } = await import('../src/store/usePartLibrary');
 const { useSPlotStore } = await import('../src/store/useSPlotStore');
-const { fileShortcuts } = await import('../src/lib/shortcuts');
 const { DEFAULT_SETTINGS } = await import('../src/lib/settings');
 const { WORKFLOWS } = await import('../src/lib/workflows');
 const { workflowSteps } = await import('../src/store/useTourStore');
@@ -243,9 +242,7 @@ describe('each row of docs/09 section 4 fires and does what it says', () => {
     expect(suggestion()).toBeNull();
   });
 
-  it('Board turned on with Realize on: Export the BOM, which opens the File menu at Export', () => {
-    const exportMenu = vi.fn();
-    fileShortcuts.current = { exportMenu } as never;
+  it('Board turned on with Realize on: Export the BOM, which opens the parts in Build', () => {
     D().addElements(MATCH, 'Added');
     D().setRealize({ enabled: true });
     // The built-in FR-4 asks to check the stackup first, which opens Build at Board.
@@ -258,8 +255,8 @@ describe('each row of docs/09 section 4 fires and does what it says', () => {
     setBoardEnabled(true);
     expect(suggestion()?.label).toBe('Export the BOM');
     suggestion()?.run();
-    expect(exportMenu).toHaveBeenCalledTimes(1);
-    fileShortcuts.current = null;
+    expect(useShell.getState().tool).toBe('build');
+    expect(useShell.getState().buildSection?.section).toBe('realization');
   });
 
   it('.s2p exported: Compare in S-Plot, which adds the live network and switches to S-Plot', () => {

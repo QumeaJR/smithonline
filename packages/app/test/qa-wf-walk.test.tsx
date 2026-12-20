@@ -280,7 +280,7 @@ const USER: Record<string, () => unknown> = {
   // measured-antenna/use-rows: the step's own doIt uses the rows of the open dialog.
   'measured-antenna/pick': () =>
     fireEvent.click(firstIn('match.broadband.results', '[role="menuitem"], button')),
-  'buildable/bom': () => clickMenuItem(/Bill of materials/),
+  'buildable/bom': () => fireEvent.click(firstIn('build.bom', 'button')),
   'buildable/report': () => clickMenuItem(/^Report/),
   'verify/freeze': () => fireEvent.click(screen.getByRole('button', { name: /^Freeze / })),
   'verify/s2p': () => clickMenuItem(/Touchstone S-parameters/),
@@ -303,7 +303,7 @@ const USER: Record<string, () => unknown> = {
     fireEvent.click(firstIn('match.transformer.list', '[role="menuitem"], button')),
   'broadband-limits/optimize': () =>
     fireEvent.click(screen.getByRole('button', { name: 'Optimize' })),
-  'real-parts/bom': () => clickMenuItem(/Bill of materials/),
+  'real-parts/bom': () => fireEvent.click(firstIn('build.bom', 'button')),
   'real-frequency/use': () =>
     fireEvent.click(firstIn('match.rft.ladder', '[role="menuitem"], button')),
 };

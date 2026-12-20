@@ -23,7 +23,6 @@ import { fmtFrequency, fmtNum } from './format';
 import { hasMeasuredLoad } from './measuredLoad';
 import { addNetworkToSPlot } from './splotNetwork';
 import { vswrAtF } from './startGuide';
-import { fileShortcuts } from './shortcuts';
 import { eventCount } from './tourEvents';
 import { tourUi } from './tourUi';
 import { findAnchor } from './tourAnchor';
@@ -374,7 +373,7 @@ export function noteBoardOn(): void {
     id: 'bom',
     label: 'Export the BOM',
     text: 'The board is in: export the bill of materials with its layout assumptions.',
-    run: () => fileShortcuts.current?.exportMenu(),
+    run: () => tourUi.openBuild('realization'),
     workflow: { id: 'buildable', at: 'bom' },
   });
 }
