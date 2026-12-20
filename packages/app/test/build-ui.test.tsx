@@ -5,7 +5,14 @@
  * with Edit…, Settings holding app preferences only, and the buildable
  * workflow's board step as an ordinary design change (no browser-wide flag).
  */
-import { complex, DEFAULT_BOARD, DEFAULT_PACKAGES, STACKUP_PRESETS } from '@smithonline/core';
+import {
+  syntheticPart,
+  SYNTHETIC_PARTS,
+  complex,
+  DEFAULT_BOARD,
+  DEFAULT_PACKAGES,
+  STACKUP_PRESETS,
+} from '@smithonline/core';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -36,6 +43,7 @@ import { isShipped, shippedSteps } from '../src/lib/workflowKit';
 import { useBoard } from '../src/store/useBoard';
 import { useDesignStore } from '../src/store/useDesignStore';
 import { useHelp } from '../src/store/useHelp';
+import { usePartLibrary } from '../src/store/usePartLibrary';
 import { usePackages } from '../src/store/usePackages';
 import { useSettings } from '../src/store/useSettings';
 import { useShell } from '../src/store/useShell';
@@ -117,6 +125,90 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('Parts and BOM', () => {
+  it('opens from File, previews towards the design target and applies without overwriting original values', async () => {
+    D().init({
+      ...emptyDesign({ frequency: 1e9 }),
+      target: complex(49, 0),
+      load: complex(25, 0),
+      elements: identify([{ kind: 'R', orientation: 'series', value: 24 }]),
+    });
+    await renderApp();
+    const original = D().design;
+    fireEvent.click(screen.getByRole('button', { name: /^File/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Bill of materials/ }));
+    expect(useShell.getState().tool).toBe('build');
+    expect(D().design).toBe(original);
+    const panel = within(screen.getByRole('region', { name: 'Realization' }));
+    const apply = panel.getByRole('switch', { name: 'Apply to network' }) as HTMLInputElement;
+    const csv = panel.getByRole('button', { name: 'Export BOM (CSV)' }) as HTMLButtonElement;
+    const scores = () =>
+      Array.from(document.querySelectorAll('.bom-metrics dd'), (n) => n.textContent);
+    // A 25 Ω load plus 24 Ω matches 49 Ω exactly. E6 selects 22 Ω, giving VSWR 49/47.
+    expect(scores()).toEqual(['1.000', '1.000']);
+    expect(apply.checked).toBe(false);
+    expect(csv.disabled).toBe(true);
+    const series = panel.getByRole('combobox', { name: 'Value series in Build' });
+    fireEvent.change(series, { target: { value: 'E6' } });
+    expect(scores()).toEqual(['1.000', '1.043']);
+    expect(panel.getByText('22 Ω')).toBeTruthy();
+    expect(D().design.realize.enabled).toBe(false);
+    fireEvent.click(apply);
+    expect(csv.disabled).toBe(false);
+    expect((screen.getByRole('switch', { name: 'Realize' }) as HTMLInputElement).checked).toBe(
+      true,
+    );
+    expect(D().design.elements).toEqual(original.elements);
+    act(() => D().undo());
+    expect(csv.disabled).toBe(true);
+    expect(D().design.realize.series).toBe('E6');
+  });
+
+  it('shows the package calculation, locks, scope, missing stock and rating flags in the same preview', () => {
+    D().init({ ...packaged(), stress: { power: 1, unit: 'W', limits: { L: { iRms: 0.00001 } } } });
+    D().setRealize({ series: 'stock', stockText: '10 nH' });
+    render(<BuildPanel />);
+    expect(screen.getByText('As built')).toBeTruthy();
+    expect(screen.getByText(/No stock value/)).toBeTruthy();
+    expect(screen.getByRole('cell', { name: '10 nH' })).toBeTruthy();
+    expect(screen.getByText(/I limit exceeded/)).toBeTruthy();
+    act(() => D().setOptimizerFixed(1, true));
+    expect(screen.getByText(/Fixed for optimization only/)).toBeTruthy();
+    act(() => D().setRealize({ scope: 'L' }));
+    expect(screen.queryByText(/No stock value/)).toBeNull();
+    act(() => D().toggleLock(1));
+    expect(screen.getByText(/Locked · 0402/)).toBeTruthy();
+    expect(screen.queryByText(/Fixed for optimization only/)).toBeNull();
+    expect(screen.queryByRole('cell', { name: '10 nH' })).toBeNull();
+    expect(D().design.realize.enabled).toBe(false);
+  });
+
+  it('updates the preview when a measured part arrives, separating order and effective values', () => {
+    D().init({ ...packaged(), frequency: 1e9 });
+    D().setRealize({ series: 'library' });
+    const original = usePartLibrary.getState().parts;
+    try {
+      usePartLibrary.setState({ parts: [] });
+      render(<BuildPanel />);
+      expect(screen.getAllByText(/No library part/)).toHaveLength(2);
+      const part = syntheticPart(SYNTHETIC_PARTS[0]!);
+      act(() =>
+        usePartLibrary.setState({
+          parts: [{ part, fileName: 'sample.s2p', key: 'sample', added: 0 }],
+        }),
+      );
+      const table = screen.getByRole('table', { name: /Bill of materials/ });
+      expect(within(table).getByText('1 pF')).toBeTruthy();
+      expect(table.textContent).toContain(part.partNumber);
+      expect(table.textContent).toMatch(/Effective 1\.01\d+ pF/);
+      expect(screen.getAllByText(/No library part/)).toHaveLength(1);
+      expect(D().design.realize.enabled).toBe(false);
+    } finally {
+      act(() => usePartLibrary.setState({ parts: original }));
+    }
+  });
+});
+
 describe('the Build tool beside the chart', () => {
   it('opens from the header next to Tolerance; the chart stays on screen', async () => {
     await renderApp();
@@ -131,7 +223,7 @@ describe('the Build tool beside the chart', () => {
     expect(useShell.getState().tool).toBe('build');
     expect(document.querySelector('.build-panel')).not.toBeNull();
     expect(document.querySelector('svg.smith-chart, .chart-area svg')).not.toBeNull();
-    for (const caption of ['Realization', 'Losses', 'Packages', 'Board', 'Part ratings']) {
+    for (const caption of ['Parts and BOM', 'Losses', 'Packages', 'Board', 'Part ratings']) {
       expect(screen.getByRole('heading', { name: caption })).toBeTruthy();
     }
     expect(screen.getByText('Saved with this design.')).toBeTruthy();
@@ -309,9 +401,9 @@ describe('the buildable workflow changes the design, not the browser', () => {
     await renderApp();
     const steps = WORKFLOWS.find((w) => w.id === 'buildable')!.steps.map((s) => s.id);
     expect(steps).toEqual([
-      'realize',
-      'series',
       'build-open',
+      'series',
+      'realize',
       'package',
       'packages',
       'board',
@@ -349,7 +441,9 @@ describe('the buildable workflow changes the design, not the browser', () => {
         .filter((a): a is string => a !== undefined && a.startsWith('build.')),
     );
     expect([...anchors].sort()).toEqual([
+      'build.apply',
       'build.board',
+      'build.bom',
       'build.default',
       'build.packages',
       'build.packages.all',

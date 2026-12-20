@@ -79,6 +79,8 @@ export interface RealizedPart {
   readonly deviation: number;
   /** The series name, "stock", "library", or "exact" when the part was not snapped. */
   readonly source: string;
+  /** Requested from stock, but no candidate was available. The design value stays exact. */
+  readonly noStockValue?: boolean;
 }
 
 export interface RealizedElement {
@@ -284,7 +286,10 @@ function pairUnit(
   const lc = l.ideal * c.ideal;
   const option = (lValue: number): UnitOption | null => {
     const cTarget = lc / lValue;
-    const cValue = nearest(source, 'C', cTarget) ?? cTarget;
+    const cValue = nearest(source, 'C', cTarget);
+    // A calculated resonant value is not a stocked part. If the pair cannot be
+    // sourced, let buildUnits snap each available part independently.
+    if (cValue === null) return null;
     const detuning = Math.sqrt(lc / (lValue * cValue)) - 1;
     return {
       assignments: [
@@ -299,7 +304,7 @@ function pairUnit(
   const options = [option(near), far === near ? null : option(far)].filter(
     (o): o is UnitOption => o !== null,
   );
-  return { options };
+  return options.length ? { options } : null;
 }
 
 function isLumped(el: Element): el is LumpedElement {
@@ -467,6 +472,13 @@ export function realizeLadder(ladder: Ladder, options: RealizeOptions): Realizat
         realized: realizedValue,
         deviation: value !== 0 ? realizedValue / value - 1 : 0,
         source: a ? a.source : 'exact',
+        ...(!a &&
+        source.kind === 'stock' &&
+        value > 0 &&
+        !locked.has(i) &&
+        inScope(options.scope, part)
+          ? { noStockValue: true }
+          : {}),
       };
     });
     const out: RealizedElement = { index: i, ideal, realized, locked: locked.has(i), parts };

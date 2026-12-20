@@ -13,6 +13,7 @@ import {
   BOARD_LIMITS,
   type PackageId,
   type PackageParasitics,
+  type Realization as NetworkRealization,
   type RealizeScope,
 } from '@smithonline/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -37,6 +38,7 @@ import { useDesignStore } from '../store/useDesignStore';
 import { useLaminates } from '../store/useLaminates';
 import { usePartLibrary } from '../store/usePartLibrary';
 import { useShell, type BuildSection } from '../store/useShell';
+import { BuildBom } from './BuildBom';
 import { HelpLink } from './HelpLink';
 import { MeasuredBoardSection } from './MeasuredBoardSection';
 import { StackupFields } from './StackupFields';
@@ -65,7 +67,7 @@ function Caption({ id, children }: { readonly id: BuildSection; readonly childre
 
 /* ------------------------------------------------------------ realization */
 
-function Realization() {
+function Realization({ active }: { readonly active: NetworkRealization | null }) {
   const realize = useDesignStore((s) => s.design.realize);
   const setRealize = useDesignStore((s) => s.setRealize);
   const libraryCount = usePartLibrary((s) => s.parts.length);
@@ -73,10 +75,25 @@ function Realization() {
     () => (realize.series === 'stock' ? parseStockReport(realize.stockText) : null),
     [realize.series, realize.stockText],
   );
+  const library = (
+    <div className="row build-library">
+      <Button
+        size="sm"
+        onClick={() => usePartLibrary.getState().setOpen(true)}
+        title="Load S-parameter files of real parts, and see the parts you have"
+        data-tour="build.partLibrary"
+      >
+        Part library…
+      </Button>
+      <span className="muted small">
+        {libraryCount} {libraryCount === 1 ? 'part' : 'parts'} in this browser
+      </span>
+    </div>
+  );
   return (
     <section className="build-section" aria-label="Realization">
-      <Caption id="realization">Realization</Caption>
-      <div className="build-grid">
+      <Caption id="realization">Parts and BOM</Caption>
+      <div className="build-grid bom-choices">
         <label className="select-row">
           <span>Series</span>
           <select
@@ -132,22 +149,9 @@ function Realization() {
           )}
         </div>
       )}
-      <div className="row build-library">
-        <Button
-          size="sm"
-          onClick={() => usePartLibrary.getState().setOpen(true)}
-          title="Load S-parameter files of real parts, and see the parts you have"
-          data-tour="build.partLibrary"
-        >
-          Part library…
-        </Button>
-        <span className="muted small">
-          {libraryCount} {libraryCount === 1 ? 'part' : 'parts'} in this browser
-        </span>
-      </div>
-      {!realize.enabled && (
-        <p className="muted small">Realize is off in the network row; these apply once it is on.</p>
-      )}
+      {realize.series === 'library' && library}
+      <BuildBom active={active} />
+      {realize.series !== 'library' && library}
     </section>
   );
 }
@@ -512,7 +516,11 @@ function Board() {
  * while a number is typed. Realization, losses, package models, the board and
  * the part ratings; every change is one named step of Undo.
  */
-export function BuildPanel() {
+export function BuildPanel({
+  realization = null,
+}: {
+  readonly realization?: NetworkRealization | null;
+}) {
   const ask = useShell((s) => s.buildSection);
   const root = useRef<HTMLDivElement>(null);
   // Edit… in the network row or a next step asks for a section: it heads the panel.
@@ -523,10 +531,7 @@ export function BuildPanel() {
   }, [ask]);
   return (
     <div className="tool-panel build-panel" ref={root} onPointerDown={(e) => e.stopPropagation()}>
-      <div className="tool-head">
-        <span className="muted">Saved with this design</span>
-      </div>
-      <Realization />
+      <Realization active={realization} />
       <Losses />
       <Packages />
       <Board />

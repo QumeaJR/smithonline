@@ -1518,7 +1518,7 @@ export function App() {
     ) : id === 'montecarlo' ? (
       <MonteCarloPanel />
     ) : (
-      <BuildPanel />
+      <BuildPanel realization={realization} />
     );
   // The open tool, and tools closed while their job runs: each keeps its place (keyed by its
   // id), so showing a busy tool again finds its panel as it was.

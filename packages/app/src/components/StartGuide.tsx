@@ -16,7 +16,6 @@ import { openSample } from '../lib/samples';
 import { hasMeasuredLoad } from '../lib/measuredLoad';
 import { tourUi } from '../lib/tourUi';
 import { designVswrLimit, toleranceSettings } from '../lib/tolerance';
-import { useTourStore } from '../store/useTourStore';
 import { LEARN_WORKFLOWS } from './Header';
 
 /**
@@ -192,10 +191,10 @@ export function StartGuide({ onAutoMatch }: StartGuideProps) {
           )}
           <Button
             size="sm"
-            onClick={() => useTourStore.getState().startWorkflow('buildable', { keep: true })}
-            title="Start the workflow: realize, packages, the board, the BOM and the report"
+            onClick={() => tourUi.openBuild('realization')}
+            title="Preview parts, check VSWR and export the bill of materials"
           >
-            Make it buildable
+            Build &amp; BOM
           </Button>
           <Button
             size="sm"

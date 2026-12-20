@@ -1,21 +1,15 @@
 import { refusalReason } from '../lib/analytics/files';
 import { track, trackDynamic } from '../lib/analytics/track';
 import type { EventA } from '../lib/analytics/schema';
-import {
-  hasBoardOrPackages,
-  layoutAssumptions,
-  XmlscError,
-  type AsciiDelimiter,
-} from '@smithonline/core';
+import { XmlscError, type AsciiDelimiter } from '@smithonline/core';
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import type { LadderResult, Realization, SweepPoint } from '@smithonline/core';
-import { activeLimits, designStress, stressSettings } from '../lib/stress';
+import { downloadBuildBom } from '../lib/buildBom';
 import { copyChartImage, copyFailure, copyText } from '../lib/clipboard';
 import { startIndex, userDatapoints } from '../lib/datapoints';
 import { designFromXmlsc, nameFromFile, type Design } from '../lib/design';
-import { elementName } from '../lib/elements';
 import { EXAMPLES } from '../lib/examples';
-import { exportBom, exportCsv, exportJson, exportPng, exportSvg, exportText } from '../lib/export';
+import { exportCsv, exportJson, exportPng, exportSvg, exportText } from '../lib/export';
 import { designToAscii, designToNetlist, designToXmlsc } from '../lib/files';
 import { designToLtspice, designToS2p, designToSpice } from '../lib/simexport';
 import { importKind, OPEN_ACCEPT, type ImportedFile } from '../lib/import';
@@ -32,7 +26,7 @@ import {
 } from '../lib/share';
 import { useDesignStore } from '../store/useDesignStore';
 import { ExportRange } from './SweepFields';
-import { OPEN_BUILD_BOARD } from '../lib/tourUi';
+import { OPEN_BUILD_BOARD, tourUi } from '../lib/tourUi';
 
 import { openImportText, useImported } from '../lib/importDialog';
 import type { MenuEntry } from './ui/Menu';
@@ -41,7 +35,7 @@ import { WORKFLOWS } from '../lib/workflows';
 import { isShipped } from '../lib/workflowKit';
 import { openSample, SAMPLES } from '../lib/samples';
 import { emitTourEvent } from '../lib/tourEvents';
-import { noteBomExported, noteDevice, noteS2pExported } from '../lib/nextSteps';
+import { noteDevice, noteS2pExported } from '../lib/nextSteps';
 import { useTourStore } from '../store/useTourStore';
 import { designBuild, openedDesign, ownBuild } from '../lib/designBuild';
 import { usePartLibrary } from '../store/usePartLibrary';
@@ -54,18 +48,6 @@ import type { Theme } from '../lib/theme';
 
 export type { Tool } from '../lib/tools';
 export type { Theme } from '../lib/theme';
-
-/** The layout assumptions the BOM lists: when a part names a package or the board is in the network. */
-function bomLayoutNotes(design: Design, realization: Realization): string[] {
-  const elements = realization.ladder.elements;
-  // The design's own build: the same notes on any machine (docs/09b).
-  const { board, table } = designBuild(design);
-  if (!hasBoardOrPackages(elements, board)) return [];
-  return layoutAssumptions(elements, table, board, {
-    z0: design.z0,
-    frequency: design.frequency,
-  });
-}
 
 /** What the header and the phone's More sheet need from the application. */
 export interface HeaderProps {
@@ -108,9 +90,6 @@ export const EXPORT_SECTION = 'export';
 
 /** The key of the Workflows section of the Learn menu (the start guide's More opens it there). */
 export const LEARN_WORKFLOWS = 'workflows';
-
-/** Why the BOM entry is greyed while Realize is off (docs/09 section 2). */
-export const BOM_NEEDS_REALIZE = 'Turn Realize on to list standard values';
 
 /**
  * Register the header's file actions for Ctrl+S, Ctrl+O and Ctrl+E while it is the one on
@@ -466,26 +445,26 @@ export function useHeaderActions(
     },
     { kind: 'section', key: 'export-build', label: 'For the build' },
     {
-      label: 'Bill of materials (CSV)',
+      label: realization ? 'Bill of materials (CSV)' : 'Bill of materials…',
       tour: 'file.export.bom',
-      disabled: realization === null,
-      title: realization
-        ? 'Ideal and realized value, series and deviation per part'
-        : BOM_NEEDS_REALIZE,
-      description: realization ? undefined : BOM_NEEDS_REALIZE,
+      disabled: design.elements.length === 0,
+      title: !design.elements.length
+        ? 'Add a part to the network first'
+        : realization
+          ? 'Ideal and realized value, series and deviation per part'
+          : 'Review parts in Build',
+      description: !design.elements.length
+        ? 'Add a part to the network first'
+        : realization
+          ? undefined
+          : 'Preview and apply values in Build before exporting CSV',
       onSelect: () => {
-        if (!realization) return;
-        exportBom(
-          realization,
-          safeName,
-          elementName,
-          designStress(design, design.elements, realization),
-          activeLimits(stressSettings(design)),
-          bomLayoutNotes(design, realization),
-        );
-        exported(`${safeName}_bom.csv`);
-        emitTourEvent('export-bom');
-        noteBomExported();
+        if (realization) {
+          downloadBuildBom(design, realization);
+          return;
+        }
+        if (view === 'splot') tourUi.setView('chart');
+        tourUi.openBuild('realization');
       },
     },
     {
@@ -701,7 +680,6 @@ const EXPORT_COUNTS: Readonly<Record<string, EventA<'export'>>> = {
   'SPICE netlist (.cir)': 'spice',
   'LTspice schematic (.asc)': 'ltspice',
   'Netlist (.ckt)': 'ckt',
-  'Bill of materials (CSV)': 'bom',
   'Report…': 'report',
   Print: 'print',
   'Add network to S-Plot': 'splot_add',

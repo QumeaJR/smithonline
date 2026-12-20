@@ -40,8 +40,8 @@ export const TOOLS: readonly ToolInfo[] = [
     id: 'build',
     label: 'Build',
     description:
-      'How this network is built: standard values or real parts, losses, package models and the board. Saved with the design',
-    tip: 'How this network is built: standard values or real parts, losses, package models and the board. Saved with the design.',
+      'Choose parts, check the match and export the BOM. Set losses, package models and the board. Saved with the design',
+    tip: 'Choose parts, check the match and export the BOM. Set losses, package models and the board. Saved with the design.',
   },
 ];
 

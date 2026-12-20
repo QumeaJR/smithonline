@@ -158,6 +158,34 @@ describe('realizeLadder', () => {
     expect(r.ladder.elements[3]).toEqual({ kind: 'R', orientation: 'series', value: 51 });
   });
 
+  it('never invents an in-stock capacitor to compensate for a paired inductor', () => {
+    const ladder: Ladder = {
+      ...example5,
+      elements: [
+        { kind: 'L', orientation: 'series', value: 12e-9 },
+        { kind: 'C', orientation: 'series', value: 5e-12 },
+        { kind: 'RLC', orientation: 'shunt', connection: 'parallel', l: 12e-9, c: 5e-12 },
+      ],
+    };
+    const r = realizeLadder(ladder, {
+      source: { kind: 'stock', stock: parseStock('10 nH') },
+      scope: 'pairs',
+    });
+    const rows = bomRows(r);
+    for (const row of rows.filter((row) => row.part === 'L')) {
+      expect(row.source).toBe('stock');
+      expect(row.realized).toBeCloseTo(10e-9, 17);
+    }
+    expect(bomCsv(rows)).toContain(';no stock value;');
+    const capacitors = rows.filter((row) => row.part === 'C');
+    expect(capacitors).toHaveLength(2);
+    for (const row of capacitors) {
+      expect(row.realized).toBe(5e-12);
+      expect(row.source).toBe('no stock value');
+      expect(row.detuningPercent).toBeNull();
+    }
+  });
+
   it('preserves the resonance of L-C pairs and reports the detuning', () => {
     const f0 = 100e6;
     const w0 = 2 * Math.PI * f0;
