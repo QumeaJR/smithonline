@@ -84,10 +84,15 @@ afterEach(() => {
 describe('Back after a predicate advance', () => {
   it('a design predicate: Back shows the step again and does not bounce forward', async () => {
     T().startWorkflow('buildable');
+    expect(stepId()).toBe('build-open');
+    T().next();
+    expect(stepId()).toBe('series');
+    T().next();
     expect(stepId()).toBe('realize');
+    expect(D().design.realize.enabled).toBe(false);
     D().setRealize({ enabled: true });
     await later(ADVANCE_DELAY_MS + 80);
-    expect(stepId()).toBe('series');
+    expect(stepId()).toBe('package');
     T().back();
     expect(stepId()).toBe('realize');
     // Realize is still on: the predicate held when the step came back, so it waits for Next.
@@ -97,7 +102,7 @@ describe('Back after a predicate advance', () => {
     D().setRealize({ enabled: false });
     D().setRealize({ enabled: true });
     await later(ADVANCE_DELAY_MS + 80);
-    expect(stepId()).toBe('series');
+    expect(stepId()).toBe('package');
   });
 
   it('an event predicate counts from the moment the step came back, not from the first visit', async () => {
@@ -127,9 +132,9 @@ describe('Back after a predicate advance', () => {
     D().setPackage(0, '0402');
     D().setPackage(1, '0402');
     T().back();
-    expect(stepId()).toBe('build-open');
+    expect(stepId()).toBe('realize');
     await later(ADVANCE_DELAY_MS + 80);
-    expect(stepId()).toBe('build-open');
+    expect(stepId()).toBe('realize');
   });
 
   it('Back on the first step does nothing', () => {
