@@ -327,3 +327,76 @@
     font-size: 11px;
   }
 }
+
+.lc-mode,
+.lc-edge-buttons {
+  display: flex;
+  gap: 4px;
+}
+.lc-mode {
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.lc-mode .btn {
+  flex: 1;
+  justify-content: center;
+}
+.lc-fields .lc-only {
+  display: flex;
+  align-self: end;
+  height: 34px;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.lc-only input {
+  accent-color: var(--accent);
+}
+.lc-sizing {
+  display: grid;
+  gap: 3px;
+  margin-top: 10px;
+  padding: 9px 10px;
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.lc-sizing strong {
+  color: var(--accent);
+  font-size: 14px;
+}
+@media (max-width: 810px) {
+  .lc-mode {
+    margin-bottom: 6px;
+    padding-bottom: 6px;
+  }
+  .lc-plotfoot:has(.lc-edge-buttons > :nth-child(3)) {
+    flex-wrap: wrap;
+  }
+  .lc-edge-buttons:has(> :nth-child(3)) {
+    flex-basis: 100%;
+  }
+  .lc-edge-buttons .btn {
+    flex: 1;
+    justify-content: center;
+    white-space: nowrap;
+  }
+}
+.lc-result {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+@media (max-width: 810px) {
+  .lc-result .lc-notes {
+    order: -1;
+    margin-bottom: 10px;
+  }
+  .lc-sizing {
+    margin-top: 0;
+  }
+}

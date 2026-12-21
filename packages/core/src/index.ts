@@ -36,3 +36,4 @@ export * from './antenna.js';
 export * from './antennaStock.js';
 export * from './antennaBench.js';
 export * from './lcFilter.js';
+export * from './lcSizing.js';

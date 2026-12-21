@@ -205,8 +205,20 @@ export function useDesignDerived(
       }
       return [...frequencies].filter((f) => f >= lo && f <= hi).sort((a, b) => a - b);
     }
-    return logX ? sweepPointsLog(lo, hi, points) : sweepPoints(lo, hi, points);
-  }, [view, logX, design.sweep, measured, design.frequency, design.antennas]);
+    const grid = logX ? sweepPointsLog(lo, hi, points) : sweepPoints(lo, hi, points);
+    // A filter's worst case can sit exactly on a pass or stop edge.
+    // Replace a coincident sample to avoid near-zero group delay intervals.
+    const edges = design.limits
+      ?.filter((a) => a.quantity === 's21Db')
+      .flatMap((a) => [a.f1, a.f2])
+      .filter((f) => f >= lo && f <= hi);
+    if (!edges?.length) return grid;
+    const anchors = [...new Set([lo, hi, ...edges])];
+    const keep = grid.filter(
+      (f) => !anchors.some((a) => Math.abs(f - a) <= 8 * Number.EPSILON * a),
+    );
+    return [...anchors, ...keep].sort((a, b) => a - b);
+  }, [view, logX, design.sweep, measured, design.frequency, design.antennas, design.limits]);
 
   /** The response view sweeps the band whether or not the chart locus is enabled. */
   const response = useMemo(() => {

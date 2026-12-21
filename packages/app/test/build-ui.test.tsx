@@ -6,6 +6,7 @@
  * workflow's board step as an ordinary design change (no browser-wide flag).
  */
 import {
+  limitStatus,
   syntheticPart,
   SYNTHETIC_PARTS,
   complex,
@@ -13,7 +14,15 @@ import {
   DEFAULT_PACKAGES,
   STACKUP_PRESETS,
 } from '@smithonline/core';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('uplot', () => {
@@ -522,5 +531,68 @@ describe('Filter designer', () => {
     expect(D().design.elements).toHaveLength(5);
     expect(D().view).toBe('chart');
     expect(useShell.getState().tool).toBeNull();
+  });
+
+  it('sizes from limits, carries natural cutoffs into manual editing and rechecks S21 at the requested frequencies', async () => {
+    await renderApp();
+    const initial = D().design;
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    const modal = within(await screen.findByRole('dialog', { name: 'LC filter design' }));
+    const click = (name: string) => fireEvent.click(modal.getByRole('button', { name }));
+    const set = (name: string, value: string) =>
+      fireEvent.change(modal.getByLabelText(name), { target: { value } });
+    click('By limits');
+    set('Passband edge', '1000');
+    set('Stopband edge', '1100');
+    expect(modal.getByRole('alert').textContent).toContain('Requires prototype order 60');
+    expect(
+      (modal.getByRole('button', { name: 'Create network' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    set('Stopband edge', '2000');
+    expect(modal.getByRole('status').textContent).toContain('N = 9');
+    click('By order');
+    expect(Number((modal.getByLabelText('Cutoff') as HTMLInputElement).value)).toBeCloseTo(
+      1123.96849,
+      4,
+    );
+    click('By limits');
+    expect((modal.getByLabelText('Passband edge') as HTMLInputElement).value).toBe('1000');
+    click('Band-pass');
+    set('Passband low', '2.4 GHz');
+    set('Passband high', '2483.5');
+    set('Stopband low', '2320');
+    set('Stopband high', '2570');
+    set('Response family', 'chebyshev');
+    click('Stop 1');
+    expect(modal.getByText('S21 -45.887 dB')).toBeTruthy();
+    expect(modal.getByText(/Even-order Chebyshev/)).toBeTruthy();
+    fireEvent.click(modal.getByLabelText('LC only'));
+    expect(modal.getByRole('status').textContent).toContain('N = 5');
+    expect(D().design).toBe(initial);
+    click('Create network');
+    const d = D().design;
+    expect(d.elements).toHaveLength(10);
+    expect(d.limits?.map((a) => [a.kind, a.value])).toEqual([
+      ['max', -40],
+      ['min', -0.5],
+      ['max', -40],
+    ]);
+    const { useDesignDerived } = await import('../src/useDesignDerived');
+    for (const logX of [false, true]) {
+      const hook = renderHook(() =>
+        useDesignDerived(d, { view: 'response', logX, measuredLoad: false }),
+      );
+      const response = hook.result.current.response!;
+      for (const a of d.limits!) {
+        expect(response.frequency).toContain(a.f1);
+        expect(response.frequency).toContain(a.f2);
+        const status = limitStatus(a, response)!;
+        expect(status.incomplete).toBeUndefined();
+        expect(status.worst).toBeLessThanOrEqual(0);
+      }
+      hook.unmount();
+    }
+    act(() => D().undo());
+    expect(D().design).toBe(initial);
   });
 });

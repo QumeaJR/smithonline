@@ -5,6 +5,7 @@ import {
   cabs,
   hasTwoEdges,
   type LcFilter,
+  type SizedLcFilter,
   type Complex,
 } from '@smithonline/core';
 import { fmtComplex, fmtFrequency, fmtNum, fmtSig } from '../lib/format';
@@ -21,7 +22,10 @@ function niceStep(raw: number) {
   return ([1, 2, 2.5, 5, 10].find((t) => t * unit >= raw) ?? 10) * unit;
 }
 
-function ResponsePlot({ filter }: { readonly filter: LcFilter }) {
+type Preview = LcFilter | SizedLcFilter;
+function ResponsePlot({ filter }: { readonly filter: Preview }) {
+  const limits = 'limits' in filter ? filter.limits : undefined;
+  const targets = 'requirements' in filter ? filter.requirements : undefined;
   const { spec, ladder, span } = filter;
   const [detail, setDetail] = useState(false);
   const [position, setPosition] = useState<number | null>(null);
@@ -31,22 +35,25 @@ function ResponsePlot({ filter }: { readonly filter: LcFilter }) {
     right = W - 18,
     top = 17,
     bottom = H - 30;
-  const floor = detail
-    ? spec.response === 'butterworth'
-      ? -4
-      : -niceStep(spec.rippleDb / 3) * 4
-    : -80;
+  const floor = targets
+    ? -niceStep((detail ? targets.lossDb : targets.rejectionDb) / 3) * 4
+    : detail
+      ? spec.response === 'butterworth'
+        ? -4
+        : -niceStep(spec.rippleDb / 3) * 4
+      : -80;
   const chart = useMemo(() => {
     const frequencies = [
       ...new Set([
         ...sweepPoints(start, stop, 601),
+        ...(limits?.flatMap((a) => [a.f1, a.f2]) ?? []),
         ladder.frequency,
         spec.edge,
         ...(spec.upperEdge ? [spec.upperEdge] : []),
       ]),
     ].sort((a, b) => a - b);
     return sweepFrequency(ladder, frequencies);
-  }, [start, stop, ladder, spec]);
+  }, [start, stop, ladder, spec, limits]);
   const x = (f: number) => left + ((f - start) / (stop - start)) * (right - left);
   const y = (db: number) => top + (bottom - top) * Math.max(0, Math.min(1, db / floor));
   const paths = useMemo(() => {
@@ -61,7 +68,7 @@ function ResponsePlot({ filter }: { readonly filter: LcFilter }) {
     return [path((p) => p.s21.db), path((p) => -p.info.returnLossDb)];
   }, [chart, start, stop, floor, top, bottom, left, right]);
   const index = Math.min(
-    position ?? chart.findIndex((p) => p.frequency === spec.edge),
+    position ?? chart.findIndex((p) => p.frequency === (targets?.pass ?? spec.edge)),
     chart.length - 1,
   );
   const point = chart[index]!;
@@ -76,8 +83,20 @@ function ResponsePlot({ filter }: { readonly filter: LcFilter }) {
     setPosition(nearest);
   };
   const end = spec.upperEdge ?? spec.edge;
-  const bands =
-    spec.shape === 'lowpass'
+  const buttons = targets
+    ? [
+        { label: targets.passHigh ? 'Pass 1' : 'Pass', f: targets.pass },
+        ...(targets.passHigh ? [{ label: 'Pass 2', f: targets.passHigh }] : []),
+        { label: targets.stopHigh ? 'Stop 1' : 'Stop', f: targets.stop },
+        ...(targets.stopHigh ? [{ label: 'Stop 2', f: targets.stopHigh }] : []),
+      ]
+    : [
+        { label: spec.upperEdge ? 'Lower' : 'Cutoff', f: spec.edge },
+        ...(spec.upperEdge ? [{ label: 'Upper', f: spec.upperEdge }] : []),
+      ];
+  const bands = limits
+    ? limits.filter((a) => a.kind === 'min').map((a) => [a.f1, a.f2])
+    : spec.shape === 'lowpass'
       ? [[start, spec.edge]]
       : spec.shape === 'highpass'
         ? [[spec.edge, stop]]
@@ -149,9 +168,35 @@ function ResponsePlot({ filter }: { readonly filter: LcFilter }) {
             </text>
           </g>
         ))}
-        {[spec.edge, ...(spec.upperEdge ? [spec.upperEdge] : [])].map((f) => (
+        {buttons.map(({ f }) => (
           <path key={f} d={`M${x(f)} ${top}V${bottom}`} stroke="#839cb4" strokeDasharray="4 4" />
         ))}
+        {limits?.map((area) => {
+          const bar = y(area.value);
+          const isPass = area.kind === 'min';
+          const from = x(area.f1),
+            to = x(area.f2);
+          return (
+            <g key={area.f1}>
+              <rect
+                x={from}
+                width={to - from}
+                y={isPass ? bar : top}
+                height={isPass ? bottom - bar : bar - top}
+                fill="#ff6a7e"
+                opacity=".12"
+              />
+              {area.value >= floor && (
+                <path
+                  d={`M${from} ${bar}H${to}`}
+                  stroke="#ff899d"
+                  strokeWidth="2"
+                  strokeDasharray="5 3"
+                />
+              )}
+            </g>
+          );
+        })}
         {paths.map((d, i) => (
           <path
             key={i}
@@ -193,20 +238,18 @@ function ResponsePlot({ filter }: { readonly filter: LcFilter }) {
           value={index}
           onChange={(e) => setPosition(Number(e.target.value))}
         />
-        <Button
-          size="sm"
-          onClick={() => setPosition(chart.findIndex((p) => p.frequency === spec.edge))}
-        >
-          {spec.upperEdge ? 'Lower' : 'Cutoff'}
-        </Button>
-        {spec.upperEdge && (
-          <Button
-            size="sm"
-            onClick={() => setPosition(chart.findIndex((p) => p.frequency === spec.upperEdge))}
-          >
-            Upper
-          </Button>
-        )}
+        <div className="lc-edge-buttons">
+          {buttons.map(({ label, f }) => (
+            <Button
+              key={label}
+              size="sm"
+              title={fmtFrequency(f)}
+              onClick={() => setPosition(chart.findIndex((p) => p.frequency === f))}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
       </div>
     </>
   );
@@ -351,7 +394,7 @@ function PolePlot({ filter }: { readonly filter: LcFilter }) {
   );
 }
 
-export function FilterPlots({ filter }: { readonly filter: LcFilter }) {
+export function FilterPlots({ filter }: { readonly filter: Preview }) {
   const [tab, setTab] = useState<(typeof tabs)[number]>('Response');
   const { shape, edge, upperEdge } = filter.spec;
   return (
@@ -374,7 +417,9 @@ export function FilterPlots({ filter }: { readonly filter: LcFilter }) {
       </div>
       <div className="lc-explain">
         {tab === 'Response'
-          ? 'Shading marks the passband. Select a frequency or use the slider.'
+          ? 'limits' in filter
+            ? 'Pink marks excluded S21 regions. Select an edge to read its exact response. Limits carry into Response.'
+            : 'Shading marks the passband. Select a frequency or use the slider.'
           : tab === 'Poles & zeros'
             ? `Select a root. Frequencies are normalized to the ${hasTwoEdges(shape) ? 'centre' : 'cutoff'}.`
             : 'Drag to rotate. The bright trace follows the frequency axis at σ = 0.'}
