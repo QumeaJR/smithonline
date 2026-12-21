@@ -148,6 +148,26 @@ For individual ideal parts, **0 F** opens a branch and **0 H** shorts it. A seri
 
 **Try**: the tours [L-network match](tour:l-network), [Single stub match](tour:single-stub), [Pi and T networks at a chosen Q](tour:pi-t), [Broadband match with an element cap](tour:broadband) and [Bandwidth and the band optimizer](tour:band-optimizer); [Example 7](example:Example7.xmlsc) is a Pi match.
 
+### Lumped LC filters
+
+Open **Filter** in the header or **Tools → Filter** on a phone. This starts a separate design with equal, real source and load resistances. You can inspect it without changing the open circuit. For transmission-line stubs see **Auto match → Stub filter**.
+
+1. Choose low-pass, high-pass, band-pass or band-stop, then Butterworth or Chebyshev I. **By order** lets you choose the prototype order from 1 to 9. **By limits** calculates the lowest order for the selected family. Band-pass and band-stop transformations double the order.
+2. Enter frequencies in MHz or include units such as `2.4 GHz`. The Butterworth cutoff has 3.0103 dB loss. The Chebyshev I cutoff has the specified passband ripple. Even-order Chebyshev prototypes need an ideal load-end transformer for equal external resistances. Choose an odd order for a ladder of inductors and capacitors only.
+3. Select the source-end orientation. The parts list follows the app's load-to-source order. In **Response**, hover or use the slider to read S21 and S11. The shaded regions are passbands. **Zoom dB** shows small variations near 0 dB.
+4. **Poles & zeros** shows the roots of the ideal S21 transfer function normalized to the cutoff or centre angular frequency. Use the arrows to inspect individual roots. **Zoom** separates clustered roots in narrow bands. **3D surface** plots the magnitude of the same transfer function over complex frequency, clipped to −60 to +30 dB. The white trace is the physical frequency response. Peaks away from this line do not imply passive power gain.
+5. **Create network** opens an editable design on the Smith chart with a frequency sweep. **Create & build** also opens the BOM preview. Undo restores the previous design. The filter plots describe the ideal prototype. Use the main **Response** view to evaluate edits and realized values. Band-stop resonators are LC blocks, so individual package and Q models do not apply to their internal parts. An ideal transformer needs a physical implementation before fabrication.
+
+### Choosing the order from limits
+
+Select **By limits** and enter positive values in dB for maximum passband loss (Chebyshev ripple) and minimum stopband rejection. For band-pass, enter the two passband edges and a stopband edge on each side. For band-stop, enter the two outer passband edges and the two inner stopband edges. The transitions between pass and stop edges are unconstrained.
+
+The designer calculates the natural cutoff frequencies and reports the smaller rejection margin across the requested stop edges. A band-pass design centres on the geometric mean of the passband edges. A band-stop design centres on the geometric mean of the stopband edges. The pink areas mark forbidden S21 values. Use the **Pass** and **Stop** buttons to inspect the exact edge frequencies. If the required prototype order exceeds nine, widen the transitions, reduce rejection or try Chebyshev I.
+
+For example, choose **Band-pass** and **Chebyshev I**. Enter 2400 and 2483.5 MHz for the passband, 2320 and 2570 MHz for the stopband edges, 0.5 dB ripple and 40 dB rejection. The minimum prototype order is four. Select **LC only** to use order five and remove the transformer. These are ideal results. At microwave frequencies, check whether the values and self-resonances of actual components are suitable.
+
+Switching to **By order** copies the synthesized order and natural cutoffs for manual editing. Create the network in **By limits** to keep the S21 limits over the generated sweep in **Response → Limit areas**. Recheck after rounding parts or adding losses. The Response margins use sampled frequencies including the specified edges. A narrow peak between samples may require a denser sweep.
+
 ## 5. Response view
 
 Response plots transmission and reflection magnitudes in dB, VSWR, input impedance, phase and group delay. S11 in dB is the negative of return loss. You can set up to 8 markers and choose a linear or log axis.

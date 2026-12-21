@@ -68,7 +68,7 @@ import { SolutionList } from './components/SolutionList';
 import { ResponseView } from './response/ResponseView';
 import { SPlotView } from './splot/SPlotView';
 import { useLiveNetwork } from './splot/useLiveNetwork';
-import { targetOf } from './lib/design';
+import { targetOf, type Design } from './lib/design';
 import { startIndex, userDatapoints, twinOf } from './lib/datapoints';
 import { sortedMeasured } from './lib/measuredLoad';
 import { elementName, PALETTE } from './lib/elements';
@@ -106,6 +106,9 @@ import { onDemand } from './lib/onDemand';
 import { useDesignDerived } from './useDesignDerived';
 
 // Dialogs that open rarely: out of the start bundle (lib/onDemand.tsx).
+const FilterDialog = onDemand(() =>
+  import('./components/FilterDialog').then((m) => m.FilterDialog),
+);
 const ReportDialog = onDemand(() =>
   import('./components/ReportDialog').then((m) => m.ReportDialog),
 );
@@ -295,6 +298,7 @@ export function App() {
   );
   const setToolState = useShell.getState().setTool;
   const [report, setReport] = useState(false);
+  const filterOpen = useShell((s) => s.filterOpen);
   const settingsOpen = useShell((s) => s.settings !== null);
   const setSettingsOpen = (open: boolean): void => {
     if (open) useShell.getState().openSettings();
@@ -1635,6 +1639,29 @@ export function App() {
         </footer>
       }
     >
+      {filterOpen && (
+        <FilterDialog
+          onClose={() => useShell.setState({ filterOpen: false })}
+          onCreate={(next: Design, build: boolean) => {
+            const store = useDesignStore.getState();
+            useTourStore.getState().close();
+            closeSuggest();
+            setArmed(null);
+            setPreview(null);
+            store.setDatapointInput(false);
+            store.loadDesign(next, 'Created ' + next.name);
+            store.setView('chart');
+            if (build) {
+              useShell.getState().showBuildSection('realization');
+              openTool('build');
+            } else {
+              closeTool();
+              useShell.getState().setPane('network');
+            }
+            if (phone) useShell.getState().setDetent('half');
+          }}
+        />
+      )}
       {report && (
         <ReportDialog
           result={result}

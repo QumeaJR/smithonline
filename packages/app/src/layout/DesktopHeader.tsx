@@ -28,6 +28,7 @@ import { useDesignStore } from '../store/useDesignStore';
 import { useHelp } from '../store/useHelp';
 import { useJobs } from '../store/useJobs';
 import { isWorkflow, useTourStore } from '../store/useTourStore';
+import { useShell } from '../store/useShell';
 import { useLayout } from '../lib/layout';
 
 type OpenMenu = 'file' | 'learn' | null;
@@ -223,6 +224,13 @@ export function DesktopHeader(props: DesktopHeaderProps) {
         <div className="cluster" role="group" aria-label="Design tools">
           {toolButton('match')}
           {toolButton('optimize')}
+          <Button
+            title="Design an LC filter and inspect its response, poles and zeros"
+            aria-haspopup="dialog"
+            onClick={() => useShell.setState({ filterOpen: true })}
+          >
+            Filter
+          </Button>
           {toolButton('montecarlo')}
           {toolButton('build')}
         </div>

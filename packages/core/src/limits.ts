@@ -80,7 +80,10 @@ export function limitStatus(area: LimitArea, response: Response): LimitStatus | 
       continue;
     }
     samples++;
-    const violation = violationOf(area, v);
+    // At an exact filter edge, floating-point cancellation in the ladder
+    // can leave a sub-nanodecibel residue on an otherwise binding limit.
+    const raw = violationOf(area, v);
+    const violation = area.quantity === 's21Db' && Math.abs(raw) < 1e-9 ? 0 : raw;
     if (violation > worst || (worst === -Infinity && samples === 1)) {
       worst = violation;
       at = f;
