@@ -137,7 +137,7 @@ describe('PanelSheet', () => {
     expect(screen.getByRole('tablist', { name: 'Panels' })).toBeTruthy();
   });
 
-  it('Tools lists the four tools; a pushed panel has its head, and X returns to the list (docs/10)', () => {
+  it('Tools opens Filter as a dialog and returns from a pushed panel with X', () => {
     const onOpenTool = vi.fn();
     const onCloseTool = vi.fn();
     const { rerender } = render(sheet({ onOpenTool }));
@@ -149,7 +149,15 @@ describe('PanelSheet', () => {
       'Optimize band',
       'Tolerance',
       'Build',
+      'Filter',
     ]);
+    const filter = within(list).getByRole('button', { name: /^Filter/ });
+    expect(filter.getAttribute('aria-haspopup')).toBe('dialog');
+    fireEvent.click(filter);
+    expect(useShell.getState().filterOpen).toBe(true);
+    expect(useShell.getState().toolPushed).toBe(false);
+    expect(onOpenTool).not.toHaveBeenCalled();
+    act(() => useShell.setState({ filterOpen: false }));
     expect(rows[1]?.textContent).toContain('lowest worst VSWR');
     fireEvent.click(rows[1] as HTMLElement);
     expect(onOpenTool).toHaveBeenCalledWith('optimize');
