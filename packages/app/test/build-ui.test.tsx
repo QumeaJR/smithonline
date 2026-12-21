@@ -216,7 +216,7 @@ describe('the Build tool beside the chart', () => {
     const names = within(tools)
       .getAllByRole('button')
       .map((b) => b.textContent);
-    expect(names).toEqual(['Auto match', 'Optimize', 'Tolerance', 'Build']);
+    expect(names).toEqual(['Auto match', 'Optimize', 'Filter', 'Tolerance', 'Build']);
     const build = within(tools).getByRole('button', { name: 'Build' });
     expect(build.getAttribute('title')).toMatch(/Saved with the design/);
     fireEvent.click(build);
@@ -455,5 +455,72 @@ describe('the buildable workflow changes the design, not the browser', () => {
       expect(document.querySelector(`[data-tour~="${a}"]`), a).not.toBeNull();
     }
     act(() => T().close());
+  });
+});
+describe('Filter designer', () => {
+  it('previews without replacing the design, validates both edges, then creates an undoable matched-port ladder', async () => {
+    await renderApp();
+    const before = D().design;
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    const modal = within(await screen.findByRole('dialog', { name: 'LC filter design' }));
+    const click = (name: string) => fireEvent.click(modal.getByRole('button', { name }));
+    const enter = (name: string, value: string) =>
+      fireEvent.change(modal.getByLabelText(name), { target: { value } });
+    expect(modal.getByText('S21 -3.010 dB')).toBeTruthy();
+    click('Band-pass');
+    enter('Response family', 'chebyshev');
+    enter('Prototype order', '4');
+    enter('Lower edge', '2.4 GHz');
+    enter('Upper edge', '2390');
+    expect(modal.getByRole('alert').textContent).toContain('upper edge');
+    expect(
+      (modal.getByRole('button', { name: 'Create network' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    enter('Upper edge', '2483.5');
+    enter('Passband ripple', '0.2');
+    enter('Both ports', '75');
+    click('Upper');
+    expect(modal.getByText('S21 -0.200 dB')).toBeTruthy();
+    expect(modal.getByText(/Even-order Chebyshev requires/)).toBeTruthy();
+    click('Poles & zeros');
+    expect(modal.getByText(/8 poles/)).toBeTruthy();
+    click('Zoom');
+    click('Next root');
+    expect(D().design).toBe(before);
+    click('Create & build');
+    const d = D().design;
+    expect(d.elements).toHaveLength(9);
+    expect(d.elements[0]?.kind).toBe('transformer');
+    expect(d.load).toEqual(complex(75, 0));
+    expect(d.z0).toBe(75);
+    expect(d.frequency / 1e9).toBeCloseTo(Math.sqrt(2.4 * 2.4835), 10);
+    expect(d.sweep.enabled).toBe(true);
+    expect(d.sweep.start).toBeLessThan(2.4e9);
+    expect(d.sweep.stop).toBeGreaterThan(2.4835e9);
+    expect(d.realize.enabled).toBe(false);
+    expect(useShell.getState().tool).toBe('build');
+    expect(screen.getByRole('table', { name: /Bill of materials/ })).toBeTruthy();
+    act(() => D().undo());
+    expect(D().design).toBe(before);
+  });
+
+  it('keeps the existing network on cancel and opens a new ideal design on request', async () => {
+    await renderApp();
+    const before = D().design;
+    const launch = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+      return within(await screen.findByRole('dialog', { name: 'LC filter design' }));
+    };
+    const first = await launch();
+    fireEvent.click(first.getByRole('button', { name: 'High-pass' }));
+    fireEvent.click(first.getByRole('button', { name: 'Close filter design' }));
+    expect(D().design).toBe(before);
+    const second = await launch();
+    fireEvent.click(second.getByRole('button', { name: 'Band-stop' }));
+    fireEvent.click(second.getByRole('button', { name: 'Create network' }));
+    expect(D().design.elements.every((e) => e.kind === 'RLC' && e.l && e.c && !e.r)).toBe(true);
+    expect(D().design.elements).toHaveLength(5);
+    expect(D().view).toBe('chart');
+    expect(useShell.getState().tool).toBeNull();
   });
 });

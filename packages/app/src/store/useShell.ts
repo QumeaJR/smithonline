@@ -54,6 +54,7 @@ export function readGuideClosed(): boolean {
 }
 
 interface ShellState {
+  readonly filterOpen: boolean;
   /** The open design tool, or null (docs/09 section 3.0: lifted out of App for the workflows). */
   readonly tool: Tool;
   /**
@@ -132,6 +133,7 @@ interface ShellState {
 }
 
 export const useShell = create<ShellState>()((set, get) => ({
+  filterOpen: false,
   tool: null,
   matchMode: null,
   settings: null,

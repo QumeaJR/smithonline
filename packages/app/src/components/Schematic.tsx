@@ -51,6 +51,11 @@ function symbolPath(el: Element): string {
     case 'C':
       return 'M1 10h11M18 10h11M12 3v14M18 3v14';
     case 'RLC':
+      if (!el.r && el.l && el.c) {
+        return el.connection === 'series'
+          ? 'M1 10h2a2 2 0 0 1 4 0a2 2 0 0 1 4 0a2 2 0 0 1 4 0h4M19 4v12M23 4v12M23 10h6'
+          : 'M1 10h4M25 10h4M5 4v12M25 4v12M5 4h4a2 2 0 0 1 4 0a2 2 0 0 1 4 0a2 2 0 0 1 4 0h4M5 16h8M17 16h8M13 12v8M17 12v8';
+      }
       return el.connection === 'series'
         ? 'M1 10h2l1-3 2 6 2-6 1 3h2a2 2 0 0 1 4 0a2 2 0 0 1 4 0h1M22 10h2M26 10h3M24 5v10M26 5v10'
         : 'M1 10h4M25 10h4M5 3v14M25 3v14M5 3h4l1-2 2 4 2-4 2 4 1-2h8M5 10h4a2 2 0 0 1 4 0a2 2 0 0 1 4 0h8M5 17h8M17 17h8M13 14v6M17 14v6';

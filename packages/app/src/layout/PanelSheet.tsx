@@ -297,6 +297,22 @@ export function PanelSheet({
                 </button>
               </li>
             ))}
+            <li>
+              <button
+                type="button"
+                className="tools-row"
+                aria-haspopup="dialog"
+                onClick={() => useShell.setState({ filterOpen: true })}
+              >
+                <span className="tools-row-text">
+                  <strong>Filter</strong>
+                  <span className="desc">
+                    Design an LC filter and inspect its response, poles and zeros
+                  </span>
+                </span>
+                <IconChevronRight size={16} />
+              </button>
+            </li>
           </ul>
           {slotFilled(tool) && (
             <div

@@ -148,6 +148,16 @@ For individual ideal parts, **0 F** opens a branch and **0 H** shorts it. A seri
 
 **Try**: the tours [L-network match](tour:l-network), [Single stub match](tour:single-stub), [Pi and T networks at a chosen Q](tour:pi-t), [Broadband match with an element cap](tour:broadband) and [Bandwidth and the band optimizer](tour:band-optimizer); [Example 7](example:Example7.xmlsc) is a Pi match.
 
+### Lumped LC filters
+
+Open **Filter** in the header or **Tools → Filter** on a phone. This starts a separate design with equal, real source and load resistances. You can inspect it without changing the open circuit. For transmission-line stubs see **Auto match → Stub filter**.
+
+1. Choose low-pass, high-pass, band-pass or band-stop, then Butterworth or Chebyshev I. Set the prototype order from 1 to 9. A two-edge transformation doubles the order. The centre is the geometric mean of the edge frequencies.
+2. Enter frequencies in MHz or include units such as `2.4 GHz`. Butterworth edges have 3.0103 dB loss. Chebyshev I edges have the specified passband ripple. Even-order Chebyshev prototypes also need an ideal load-end transformer for equal external resistances. Choose odd order for a ladder of inductors and capacitors only.
+3. Select the source-end orientation. The parts list follows the app's load-to-source order. In **Response**, hover or use the slider to read S21 and S11. The shaded regions are passbands. **Zoom dB** shows small variations near 0 dB.
+4. **Poles & zeros** shows the roots of the ideal S21 transfer function normalized to the cutoff or centre angular frequency. Use the arrows to inspect individual roots. **Zoom** separates clustered roots in narrow bands. **3D surface** plots the magnitude of the same transfer function over complex frequency, clipped to −60 to +30 dB. The white trace is the physical frequency response. Peaks away from this line do not imply passive power gain.
+5. **Create network** opens an editable design on the Smith chart with a frequency sweep. **Create & build** also opens the BOM preview. Undo restores the previous design. The filter plots describe the ideal prototype. Use the main **Response** view to evaluate edits and realized values. Band-stop resonators are LC blocks, so individual package and Q models do not apply to their internal parts. An ideal transformer needs a physical implementation before fabrication.
+
 ## 5. Response view
 
 Response plots transmission and reflection magnitudes in dB, VSWR, input impedance, phase and group delay. S11 in dB is the negative of return loss. You can set up to 8 markers and choose a linear or log axis.

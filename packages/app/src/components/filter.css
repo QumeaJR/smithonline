@@ -1,0 +1,329 @@
+.modal.lc-dialog:not(.sheet-full) {
+  width: 948px;
+  padding: 16px 18px 0;
+}
+.modal-backdrop:has(.lc-dialog:not(.sheet-full)) {
+  --backdrop-pad: min(6dvh, 48px);
+}
+.lc-dialog .tool-head > strong {
+  font-size: 16px;
+}
+.lc-dialog .lc-grid {
+  display: grid;
+  grid-template-columns: 308px minmax(0, 1fr);
+  gap: 20px;
+  padding: 8px 0;
+}
+.lc-caption {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: var(--type-caption);
+  color: var(--text-secondary);
+  letter-spacing: var(--caption-tracking);
+  text-transform: uppercase;
+  min-height: 26px;
+}
+.lc-caption strong {
+  color: var(--text-primary);
+}
+.lc-shapes,
+.lc-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.lc-shapes {
+  margin: 6px 0 15px;
+}
+.lc-shapes .btn {
+  justify-content: center;
+  height: 32px;
+}
+.lc-dialog .btn[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.lc-fields {
+  gap: 12px;
+}
+.lc-fields label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.lc-fields select,
+.lc-fields .lc-value {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  height: 34px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-sizing: border-box;
+  background: var(--surface);
+  color: var(--text-primary);
+  min-width: 0;
+  padding: 0 7px;
+}
+.lc-fields .lc-value span {
+  color: var(--text-secondary);
+  font: var(--type-mono-table);
+}
+.lc-value:focus-within {
+  outline: 2px solid var(--accent);
+}
+.lc-value input {
+  background: transparent;
+  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  font: var(--type-mono-readout);
+  border: 0;
+  padding: 0;
+  outline: 0;
+  box-shadow: none;
+}
+.lc-notes p,
+.lc-hint,
+.lc-explain,
+.lc-alert {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.lc-notes p {
+  margin: 10px 0 0;
+}
+.lc-dialog .lc-alert {
+  padding: 8px 10px;
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  border-left: 3px solid var(--accent);
+  align-self: start;
+  margin-bottom: 0;
+}
+.lc-plots {
+  min-width: 0;
+}
+.lc-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.lc-tabs .btn {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-height: 28px;
+}
+.lc-display {
+  background: radial-gradient(ellipse at 50% 55%, #0f2740, #081523 90%);
+  color: #e5f2ff;
+  border: 1px solid #24435a;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  font: var(--type-mono-field);
+  font-variant-numeric: tabular-nums;
+}
+.lc-readings,
+.lc-plotfoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 9px 13px;
+  min-height: 22px;
+}
+.lc-readings {
+  flex-wrap: wrap;
+  border-bottom: 1px solid #20394e;
+}
+.lc-plotfoot {
+  border-top: 1px solid #20394e;
+  padding-block: 6px;
+}
+.lc-plotfoot input,
+.lc-plotfoot label {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  accent-color: #59dfd0;
+}
+.lc-plotfoot .btn {
+  font-family: var(--font-ui);
+  color: #daedff;
+  background: #122d46;
+  border-color: #30506d;
+  min-width: 26px;
+  justify-content: center;
+}
+.lc-plotfoot .btn:hover,
+.lc-plotfoot .btn[aria-pressed='true'] {
+  color: #6cf7e2;
+  border-color: #55cbbb;
+  background: #173952;
+}
+.lc-plot {
+  display: block;
+  width: 100%;
+  aspect-ratio: 550/280;
+  height: auto;
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+.lc-plot text {
+  font: 12px var(--font-mono);
+  fill: #b2c7d7;
+}
+.lc-gridline {
+  stroke: #294359;
+  stroke-width: 1;
+  fill: none;
+}
+.lc-plot [role='button'] {
+  cursor: pointer;
+}
+.lc-plot [role='button']:focus-visible {
+  outline: 2px solid #fff;
+}
+.lc-s21 {
+  color: #48e9ce;
+}
+.lc-s11 {
+  color: #ffbb65;
+}
+.lc-surface {
+  cursor: grab;
+  touch-action: none;
+}
+.lc-surface:active {
+  cursor: grabbing;
+}
+.lc-scale {
+  display: inline-block;
+  width: 58px;
+  height: 8px;
+  background: linear-gradient(90deg, #261974, #0782bc, #2bddba, #e3de2a, #ff693a);
+  border-radius: 4px;
+}
+.lc-explain {
+  margin-top: 5px;
+}
+.lc-parts {
+  border-top: 1px solid var(--border-subtle);
+  padding: 6px 0 10px;
+}
+.lc-parts ol {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 6px;
+}
+.lc-parts li {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.lc-parts li strong {
+  font: var(--type-mono-readout);
+  color: var(--text-primary);
+}
+.lc-dialog > .actions {
+  margin: 0;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.lc-dialog .lc-hint {
+  margin-right: auto;
+  flex: 1 1 180px;
+}
+@media (max-width: 810px) {
+  .lc-dialog .lc-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .lc-spec > .lc-caption {
+    display: none;
+  }
+  .lc-shapes {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+    margin: 0 0 8px;
+  }
+  .lc-shapes .btn,
+  .lc-tabs .btn {
+    padding-inline: 2px;
+    min-width: 0;
+    font-size: 12px;
+  }
+  .lc-fields {
+    gap: 7px 10px;
+  }
+  .lc-notes p {
+    margin-top: 6px;
+  }
+  .lc-dialog .lc-hint {
+    flex: 1 1 100%;
+    font-size: 11px;
+  }
+  .lc-dialog > .actions {
+    gap: 4px;
+    justify-content: center;
+    padding: 6px 4px max(8px, env(safe-area-inset-bottom));
+  }
+  .lc-dialog > .actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding-inline: 4px;
+  }
+  .lc-readings,
+  .lc-plotfoot {
+    font-size: 11px;
+    gap: 5px;
+    padding: 6px;
+  }
+  .lc-plotfoot .btn {
+    padding-inline: 5px;
+  }
+  .lc-plot text {
+    font-size: 15px;
+  }
+  .lc-root {
+    text-align: center;
+  }
+}
+@media (pointer: coarse) {
+  .lc-dialog .btn,
+  .lc-dialog .lc-value,
+  .lc-dialog select {
+    min-height: 44px;
+  }
+  .lc-fields .lc-value input,
+  .lc-fields select {
+    font-size: 16px;
+  }
+}
+@media (max-width: 369px) {
+  .lc-shapes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lc-tabs .btn {
+    font-size: 11px;
+  }
+}

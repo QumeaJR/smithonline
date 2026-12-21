@@ -6904,10 +6904,7 @@ body:has(.tour-overlay-head) .sheet.full {
     min-width: 44px;
   }
 }
-/* In the desktop header the chip is a quiet word ("Saved", "Unsaved", "Not saved"). Where the
-   header is one row with no room to spare (1440 to 1599 px) the gaps and the action buttons'
-   padding give up room so the name keeps about 16 characters (132 px, cut with an ellipsis,
-   its full name in its tooltip), and the row stays 48 px. */
+/* Compact the strip at the transition to the single-row toolbar. */
 .desktop-header .design-strip .btn.project-chip.compact {
   padding-inline: 4px;
   font: var(--type-caption);
@@ -6915,7 +6912,7 @@ body:has(.tour-overlay-head) .sheet.full {
 .desktop-header .design-strip .name-input {
   text-overflow: ellipsis;
 }
-@media (min-width: 1440px) and (max-width: 1599.98px) {
+@media (min-width: 1440px) and (max-width: 1719.98px) {
   .topbar.desktop-header {
     column-gap: 6px;
   }
@@ -6928,6 +6925,22 @@ body:has(.tour-overlay-head) .sheet.full {
   .desktop-header .design-strip .name-input {
     width: 132px;
     min-width: 108px;
+  }
+}
+@media (min-width: 1440px) and (max-width: 1559.98px) and (pointer: fine) {
+  .desktop-header .design-strip .name-input {
+    width: 116px;
+    min-width: 108px;
+  }
+  .desktop-header .design-strip .value-input.in-field {
+    max-width: 8ch;
+  }
+  .desktop-header .design-strip .ui-field-box:has(select) input.value-input {
+    max-width: 6ch;
+  }
+  .desktop-header .hgroup-actions .btn,
+  .desktop-header .view-tabs .segmented-option {
+    font-size: 12px;
   }
 }
 /* The phone's mark on More while the design on show is unsaved or not saved (docs/11). */
