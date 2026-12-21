@@ -283,6 +283,11 @@ export function branchImpedance(el: LumpedElement, w: number): Complex {
       const r = el.r ?? 0;
       const l = el.l ?? 0;
       const c = el.c ?? 0;
+      // At resonance the two terms cancel. Account only for rounding in
+      // the dimensionless product, never for the physical bandwidth.
+      // A lossless parallel LC is an open and a series LC a short.
+      if (r === 0 && l > 0 && c > 0 && Math.abs(w * l * (w * c) - 1) <= 4 * Number.EPSILON)
+        return el.connection === 'series' ? complex(0) : NEGATIVE_INFINITE_REACTANCE;
       if (el.connection === 'series') {
         // R + jwL + 1/(jwC); a missing part contributes nothing.
         const x = (l > 0 ? w * l : 0) - (c > 0 ? 1 / (w * c) : 0);
@@ -384,9 +389,12 @@ export function traceOf(el: Element): MicrostripTrace | null {
 export function shuntAdmittance(el: LumpedElement, w: number): Complex {
   const z = branchImpedance(el, w);
   const via = viaInductanceOf(el);
-  // A zero C leaves the node pad. A zero L still has its ESR and via.
-  if (el.kind === 'L' && el.value === 0 && z.re === 0 && z.im === 0 && via === 0)
-    return NEGATIVE_INFINITE_REACTANCE;
+  // A zero C leaves the node pad. A zero L or a resonant series LC
+  // shorts the node only without series resistance or via inductance.
+  const shortable =
+    (el.kind === 'L' && el.value === 0) ||
+    (el.kind === 'RLC' && el.connection === 'series' && el.l && el.c);
+  if (shortable && z.re === 0 && z.im === 0 && via === 0) return NEGATIVE_INFINITE_REACTANCE;
   const y = cinv(via > 0 ? cadd(z, complex(0, w * via)) : z);
   const pad = padCapacitance(el);
   return pad !== 0 ? cadd(y, complex(0, (w * pad) / 2)) : y;
